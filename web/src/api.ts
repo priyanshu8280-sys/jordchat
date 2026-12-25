@@ -21,7 +21,7 @@ async function call(method: string, path: string, body?: unknown) {
   try {
     res = await fetch(path, {
       method, credentials: 'same-origin', signal: AbortSignal.timeout(30_000),
-      ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(body instanceof Blob ? { headers: { 'content-type': body.type }, body } : body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     });
   } catch { throw new Offline(); }
   if (res.status === 502 || res.status === 503 || res.status === 504) throw new Offline();

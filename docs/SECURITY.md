@@ -15,6 +15,7 @@ No app is unhackable. This page says what JordChat protects today and what it do
 - **The server delivers the app.** Someone who controls the server could send altered code. Native apps will reduce this.
 - **The server hands out public keys.** A hacked server could add a false device. People can detect this by comparing safety codes. There is no automatic warning yet when a code changes.
 - **Megolm trade-off:** someone who steals one device's current chat key can read later messages until that key is replaced.
+- **Profile photos** are not end-to-end encrypted. The server stores them, and signed-in people can see them unless blocked.
 - **Metadata:** the server knows who talks to whom, when, message sizes, IP addresses and online times.
 - **An unlocked device:** saved messages on the device are not separately encrypted until App Lock exists.
 - **Lost devices:** message history is not backed up. Logging out erases it.
@@ -34,7 +35,7 @@ No app is unhackable. This page says what JordChat protects today and what it do
 | Message tampering | Rejected by encryption | |
 | Cross-site attacks (XSS, CSRF) | Strict content policy, escaped output, Origin check | |
 | SQL injection | Parameterised queries only | |
-| Malicious uploads | No uploads exist | Limits, separate address |
+| Malicious uploads | Only profile photos: redrawn on the device, JPEG only, 100 KB, size checked, served as pictures only | Encrypted attachments, separate address |
 | Spam, bots | New-chat and message limits, sign-up limit per address | Proof of work, risk scores, reports |
 | Impersonation, social engineering | Verified tick, lookalike names refused, warning in unverified chats | Reports |
 | Insider misuse | Admins cannot read messages, owner commands are logged | Add-only audit log |

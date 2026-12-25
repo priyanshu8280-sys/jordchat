@@ -18,6 +18,7 @@ const username = str(20, { pattern: usernamePattern });
 export async function profile(q: Q, userId: string) {
   const { rows } = await q.query(
     `SELECT id, username, display_name AS "displayName", bio, verified, show_presence AS "showPresence", created_at AS "createdAt",
+       (SELECT id FROM photos WHERE user_id = users.id) AS photo,
        (SELECT count(*)::int FROM recovery_codes WHERE user_id = users.id AND used_at IS NULL) AS "recoveryCodesLeft"
      FROM users WHERE id = $1`, [userId]);
   return rows[0];

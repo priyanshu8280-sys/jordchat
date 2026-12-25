@@ -5,7 +5,7 @@ import { api, ApiError, Offline, whenSignedOut } from './api.ts';
 import type { Crypto as CryptoType, Sealed } from './crypto.ts';
 import { PENDING, Store, wipe, type Chat, type Message, type Peer } from './store.ts';
 
-export type Me = { id: string; username: string; displayName: string; bio: string; verified: boolean; showPresence: boolean; createdAt: string; recoveryCodesLeft: number };
+export type Me = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo: string | null; showPresence: boolean; createdAt: string; recoveryCodesLeft: number };
 type Session = { sessionId: string; deviceId: string };
 
 export const [state, set] = createStore({
@@ -465,6 +465,12 @@ export async function block(chatId: string, blocked: boolean) {
 }
 export async function updateMe(change: Partial<Me>) {
   const { me } = await api('PATCH', '/api/me', change);
+  set('me', me);
+  store.saveInfo('me', me);
+}
+/** Saves a new photo, or removes it when given null. */
+export async function savePhoto(photo: Blob | null) {
+  const { me } = await api(photo ? 'PUT' : 'DELETE', '/api/me/photo', photo ?? undefined);
   set('me', me);
   store.saveInfo('me', me);
 }

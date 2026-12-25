@@ -4,7 +4,7 @@ export type Message = {
   key: string; conversationId: string; seq: number; id?: string; clientId: string; senderId: string;
   at: number; text: string | null; status: Status; ciphertext?: object;
 };
-export type Peer = { id: string; username: string; displayName: string; bio: string; verified: boolean; blocked: boolean; online: boolean; lastSeenAt: string | null };
+export type Peer = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo?: string | null; blocked: boolean; online: boolean; lastSeenAt: string | null };
 export type Chat = {
   id: string; peer: Peer; lastSeq: number; createdAt: string; pinned: boolean; unread: number;
   readSeq: number; deliveredSeq: number; peerReadSeq: number; peerDeliveredSeq: number;

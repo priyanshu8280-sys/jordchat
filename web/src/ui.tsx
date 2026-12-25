@@ -19,12 +19,17 @@ export const Name = () => <span class="name"><b>Jord</b>chat</span>;
 
 const colours = 8;
 const shade = (id: string) => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % colours;
-export const Avatar = (p: { id: string; name: string; online?: boolean }) => (
-  <span class={`avatar shade-${shade(p.id)}`} aria-hidden="true">
-    {p.name.split(' ').filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase()}
-    <Show when={p.online}><i class="dot" /></Show>
-  </span>
-);
+/** The person's photo, or their initials when there is none or it cannot load. */
+export function Avatar(p: { id: string; name: string; photo?: string | null; online?: boolean }) {
+  const [broken, setBroken] = createSignal<string>();
+  return (
+    <span class={`avatar shade-${shade(p.id)}`} aria-hidden="true">
+      {p.name.split(' ').filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase()}
+      <Show when={p.photo && broken() !== p.photo}><img src={'/api/photos/' + p.photo} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(p.photo!)} /></Show>
+      <Show when={p.online}><i class="dot" /></Show>
+    </span>
+  );
+}
 
 /** A row of tabs with one highlight that slides between them. */
 export function Tabs<T extends string>(p: { label: string; value: T; options: [T, JSX.Element][]; onChange: (value: T) => void; class?: string }) {

@@ -47,7 +47,7 @@ function Row(p: { chat: Chat; selected: boolean }) {
   const mine = () => c().preview?.senderId === state.me?.id;
   return (
     <a class="row" href={'#/chat/' + c().id} aria-current={p.selected ? 'page' : undefined}>
-      <Avatar id={c().peer.id} name={c().peer.displayName} online={c().peer.online} />
+      <Avatar id={c().peer.id} name={c().peer.displayName} photo={c().peer.photo} online={c().peer.online} />
       <span class="row-main">
         <span class="row-line"><b>{c().peer.displayName}</b><Show when={c().peer.verified}><Verified /></Show><time classList={{ hot: c().unread > 0 }}>{c().preview ? shortTime(c().preview!.at) : ''}</time></span>
         <span class="row-line dim">
@@ -73,7 +73,7 @@ const Empty = (p: { filtered: boolean; onAdd: () => void }) => (
   </Show>
 );
 
-type Found = Pick<Peer, 'id' | 'username' | 'displayName' | 'verified'>;
+type Found = Pick<Peer, 'id' | 'username' | 'displayName' | 'verified' | 'photo'>;
 /** People you already talk to, and anyone else by username. */
 export function Contacts() {
   const [query, setQuery] = createSignal('');
@@ -100,7 +100,7 @@ export function Contacts() {
   };
   const open = async (u: Found) => { try { go('/chat/' + (await startChat(u))); } catch (e) { setNote(explain(e)); } };
   const Person = (p: { user: Found & { online?: boolean } }) => (
-    <button type="button" class="row" onClick={() => open(p.user)}><Avatar id={p.user.id} name={p.user.displayName} online={p.user.online} />
+    <button type="button" class="row" onClick={() => open(p.user)}><Avatar id={p.user.id} name={p.user.displayName} photo={p.user.photo} online={p.user.online} />
       <span class="row-main"><span class="row-line"><b>{p.user.displayName}</b><Show when={p.user.verified}><Verified /></Show></span><span class="row-line dim">@{p.user.username}</span></span></button>
   );
   return (

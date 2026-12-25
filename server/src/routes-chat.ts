@@ -27,7 +27,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
       `SELECT c.id, c.last_seq AS "lastSeq", c.created_at AS "createdAt", m.pinned_at IS NOT NULL AS pinned, m.read_seq AS "readSeq",
          m.delivered_seq AS "deliveredSeq", p.read_seq AS "peerReadSeq", p.delivered_seq AS "peerDeliveredSeq",
          (SELECT count(*)::int FROM messages x WHERE x.conversation_id = c.id AND x.seq > m.read_seq AND x.sender_id <> $1) AS unread,
-         u.id AS "peerId", u.username, u.display_name AS "displayName", u.bio, u.verified, u.show_presence, u.last_seen_at,
+         u.id AS "peerId", u.username, u.display_name AS "displayName", u.bio, u.verified, u.show_presence, u.last_seen_at, (SELECT id FROM photos WHERE user_id = u.id) AS photo,
          EXISTS (SELECT 1 FROM blocks WHERE blocker_id = $1 AND blocked_id = u.id) AS blocked,
          EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $1) AS blocked_me,
          (SELECT row_to_json(l) FROM (SELECT ${messageColumns} FROM messages WHERE conversation_id = c.id ORDER BY seq DESC LIMIT 1) l) AS last
@@ -35,9 +35,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
        JOIN conversation_members p ON p.conversation_id = c.id AND p.user_id <> $1 JOIN users u ON u.id = p.user_id
        WHERE m.user_id = $1 AND ($2::uuid IS NULL OR c.id = $2) AND (c.last_seq > 0 OR c.created_by = $1)
        ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT 500`, [userId, only ?? null]);
-    return rows.map(({ peerId, username, displayName, bio, verified, show_presence, last_seen_at, blocked, blocked_me, ...c }) => {
+    return rows.map(({ peerId, username, displayName, bio, verified, show_presence, last_seen_at, blocked, blocked_me, photo, ...c }) => {
       const visible = show_presence && !blocked && !blocked_me;
-      return { ...c, peer: { id: peerId, username, displayName, bio, verified, blocked, online: visible && hub.online(peerId), lastSeenAt: visible ? last_seen_at : null } };
+      return { ...c, peer: { id: peerId, username, displayName, bio, verified, blocked, photo: blocked_me ? null : photo, online: visible && hub.online(peerId), lastSeenAt: visible ? last_seen_at : null } };
     });
   };
 
@@ -46,7 +46,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     const q = (req.query as { q: string }).q.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '');
     if (q.length < 3) return { users: [] };
     const { rows } = await db.query(
-      `SELECT id, username, display_name AS "displayName", verified FROM users u
+      `SELECT id, username, display_name AS "displayName", verified, (SELECT id FROM photos WHERE user_id = u.id) AS photo FROM users u
        WHERE username LIKE $1 AND id <> $2 AND status = 'active' AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $2)
        ORDER BY username = $3 DESC, verified DESC, username LIMIT 10`, [q.replaceAll('_', '\\_') + '%', req.auth.userId, q]);
     return { users: rows };

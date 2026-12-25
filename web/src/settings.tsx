@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Match, Show, Switch, type JSX } from
 import { api } from './api.ts';
 import { explain, logOut, notify, setMe, state, updateMe } from './engine.ts';
 import { longTime } from './format.ts';
+import { PhotoPicker } from './photo.tsx';
 import { applyTheme, theme, type Theme } from './theme.ts';
 import { Avatar, Dialog, Field, Form, Icon, Logo, Name, RecoveryCodes, Verified, type IconName } from './ui.tsx';
 
@@ -19,7 +20,7 @@ export function Settings() {
       <Show when={state.me}>{(me) => (
         <div class="rows settings">
           <div class="profile">
-            <button type="button" class="edit" aria-label="Edit your profile" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} /><i><Icon name="pencil" /></i></button>
+            <button type="button" class="edit" aria-label="Edit your photo and profile" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} photo={me().photo} /><i><Icon name="pencil" /></i></button>
             <h1>{me().displayName}<Show when={me().verified}><Verified /></Show></h1><p class="dim">@{me().username}</p><Show when={me().bio}><p>{me().bio}</p></Show>
           </div>
           <h2 class="group">Appearance and privacy</h2>
@@ -54,6 +55,7 @@ function Profile(p: { onClose: () => void }) {
   const [name, setName] = createSignal(state.me!.displayName), [bio, setBio] = createSignal(state.me!.bio);
   return (
     <Dialog title="Your profile" onClose={p.onClose}>
+      <PhotoPicker />
       <Form action="Save" onSubmit={async () => { await updateMe({ displayName: name(), bio: bio() }); p.onClose(); }}>
         <Field label="Name" name="name" required maxlength={40} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         <Field label="About" name="bio" maxlength={160} value={bio()} onInput={(e) => setBio(e.currentTarget.value)} hint={`${160 - bio().length} characters left`} />

@@ -13,6 +13,7 @@ import { live } from './live.ts';
 import { accountRoutes, publicAccountRoutes } from './routes-account.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { keyRoutes } from './routes-keys.ts';
+import { photoRoutes } from './routes-photo.ts';
 import type { Auth } from './sessions.ts';
 import { findAuth, revokeSessions } from './sessions.ts';
 
@@ -67,6 +68,7 @@ export async function buildApp(db: Db, { log = true } = {}) {
   await signedIn(accountRoutes);
   await signedIn(chatRoutes);
   await signedIn(keyRoutes);
+  await signedIn(photoRoutes);
 
   const web = fileURLToPath(new URL('../../web/dist', import.meta.url));
   if (existsSync(web)) {

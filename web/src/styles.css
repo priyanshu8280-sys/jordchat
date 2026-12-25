@@ -54,6 +54,12 @@ h1 { font-size: 22px; font-weight: 700; } h2 { font-size: 18px; } h3 { font-size
 form { display: grid; gap: 8px; } .check { display: flex; gap: 10px; align-items: center; min-height: 44px; } input[type='checkbox'], input[type='radio'] { width: 20px; height: 20px; accent-color: var(--main); flex: none; }
 input[role='switch'] { appearance: none; width: 46px; height: 28px; border-radius: 14px; background: var(--dim); position: relative; cursor: pointer; } input[role='switch']::before { content: ''; position: absolute; inset: 4px auto 4px 4px; width: 20px; border-radius: 50%; background: var(--page); transition: transform .15s; } input[role='switch']:checked { background: var(--main); } input[role='switch']:checked::before { transform: translateX(18px); }
 
+/* photos */
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: var(--soft); } .profile .avatar { width: 104px; height: 104px; font-size: 36px; }
+.photo { display: grid; justify-items: center; gap: 14px; } .photo > .avatar { width: 112px; height: 112px; font-size: 38px; } .photo-buttons { display: flex; gap: 10px; } .photo-buttons .secondary { width: auto; } .photo .pair { width: 100%; }
+.crop { width: min(280px, 100%); aspect-ratio: 1; border-radius: 50%; touch-action: none; cursor: grab; box-shadow: 0 0 0 4px var(--soft); } .crop:active { cursor: grabbing; }
+.zoom { display: flex; align-items: center; gap: 14px; width: min(300px, 100%); min-height: 44px; } .zoom input { flex: 1; accent-color: var(--main); }
+
 /* recovery codes and splash */
 .codes { columns: 2; padding: 14px 8px 14px 34px; background: var(--soft); border-radius: 14px; font: 500 13.5px/2 ui-monospace, monospace; } .codes li::marker { color: var(--dim); }
 .splash { height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; } .splash .logo { width: 84px; height: 84px; } .splash .primary { width: auto; }

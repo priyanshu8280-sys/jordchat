@@ -18,7 +18,7 @@ export function ChatView(p: { chat: Chat; onBack: () => void }) {
       <header class="bar">
         <IconButton icon="back" label="Back to chats" class="icon-button back" onClick={p.onBack} />
         <button type="button" class="who" onClick={() => setInfo(true)} aria-label={`Details for ${peer().displayName}`}>
-          <Avatar id={peer().id} name={peer().displayName} online={peer().online} />
+          <Avatar id={peer().id} name={peer().displayName} photo={peer().photo} online={peer().online} />
           <span><span class="row-line"><b>{peer().displayName}</b><Show when={peer().verified}><Verified /></Show></span><small classList={{ typing: !!state.typing[p.chat.id] }}>{status()}</small></span>
         </button>
       </header>
@@ -181,7 +181,7 @@ function Details(p: { chat: Chat; onClose: () => void }) {
   const peer = () => p.chat.peer;
   return (
     <Dialog title="Details" onClose={p.onClose}>
-      <div class="profile"><Avatar id={peer().id} name={peer().displayName} /><h3>{peer().displayName}<Show when={peer().verified}><Verified /></Show></h3><p class="dim">@{peer().username}</p><Show when={peer().bio}><p>{peer().bio}</p></Show>
+      <div class="profile"><Avatar id={peer().id} name={peer().displayName} photo={peer().photo} /><h3>{peer().displayName}<Show when={peer().verified}><Verified /></Show></h3><p class="dim">@{peer().username}</p><Show when={peer().bio}><p>{peer().bio}</p></Show>
         <Show when={peer().verified}><p class="good">Verified JordChat admin</p></Show></div>
       <button type="button" class="line" onClick={() => pin(p.chat.id, !p.chat.pinned)}><Icon name="pin" />{p.chat.pinned ? 'Unpin chat' : 'Pin chat'}</button>
       <h4>Safety code</h4>

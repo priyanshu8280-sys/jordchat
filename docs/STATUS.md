@@ -15,6 +15,7 @@ DONE = built and tested. PARTIAL = built but incomplete or not fully tested. NOT
 | Sent, delivered, read, typing, online, last seen | DONE | |
 | Unread counts, new messages line, pin, chat search by name, contacts | DONE | |
 | Block and unblock | DONE | |
+| Profile photo with crop, change and remove | DONE | Seen by any signed-in person who has not been blocked |
 | Light and dark themes, phone and PC layout | DONE | |
 | Installable app, opens offline | PARTIAL | Tested in Chrome only |
 | Old messages on a new device | NOT STARTED | Planned: encrypted key backup |
