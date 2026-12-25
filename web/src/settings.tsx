@@ -1,12 +1,14 @@
 import { createResource, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js';
 import { api } from './api.ts';
 import { explain, logOut, notify, setMe, state, updateMe } from './engine.ts';
+import { Starred } from './dialogs.tsx';
 import { longTime } from './format.ts';
 import { PhotoPicker } from './photo.tsx';
+import { isAdmin } from './spaces.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
 import { Avatar, Dialog, Field, Form, Icon, Logo, Name, RecoveryCodes, Verified, type IconName } from './ui.tsx';
 
-type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout';
+type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout' | 'starred';
 export function Settings() {
   const [panel, setPanel] = createSignal<Panel | null>(null);
   const close = () => setPanel(null);
@@ -23,6 +25,8 @@ export function Settings() {
             <button type="button" class="edit" aria-label="Edit your photo and profile" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} photo={me().photo} /><i><Icon name="pencil" /></i></button>
             <h1>{me().displayName}<Show when={me().verified}><Verified /></Show></h1><p class="dim">@{me().username}</p><Show when={me().bio}><p>{me().bio}</p></Show>
           </div>
+          <Show when={isAdmin()}><div class="card"><a class="line" href="#/admin"><Icon name="shield" /><span>Admin panel<small>Groups, rules, people and activity</small></span><Icon name="next" /></a></div></Show>
+          <div class="card"><Line icon="star" to="starred" note="Messages and IDs you saved">Starred</Line></div>
           <h2 class="group">Appearance and privacy</h2>
           <div class="card">
             <Line icon="sun" to="theme" note={{ system: 'Same as this device', light: 'Light', dark: 'Dark' }[theme()]}>Theme</Line>
@@ -45,6 +49,7 @@ export function Settings() {
         <Match when={panel() === 'password'}><Password onClose={close} /></Match>
         <Match when={panel() === 'codes'}><Codes onClose={close} /></Match>
         <Match when={panel() === 'activity'}><Activity onClose={close} /></Match>
+        <Match when={panel() === 'starred'}><Starred onClose={close} /></Match>
         <Match when={panel() === 'logout'}><LogOut onClose={close} /></Match>
       </Switch>
     </section>

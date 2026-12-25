@@ -5,10 +5,10 @@ import { skeleton } from './names.ts';
 
 const [action, username, ...rest] = process.argv.slice(2);
 const changes: Record<string, string> = {
-  verify: 'verified = true', unverify: 'verified = false', suspend: "status = 'suspended'", restore: "status = 'active'",
+  verify: 'verified = true', unverify: 'verified = false', suspend: "status = 'suspended'", restore: "status = 'active'", owner: "role = 'owner', verified = true",
 };
 if (!action || !username || !(action in changes || action === 'name' || action === 'username')) {
-  console.log('Use: npm run admin -- verify|unverify|suspend|restore <username>\n     npm run admin -- name <username> <display name>\n     npm run admin -- username <old username> <new username>');
+  console.log('Use: npm run admin -- owner|verify|unverify|suspend|restore <username>\n     npm run admin -- name <username> <display name>\n     npm run admin -- username <old username> <new username>');
   process.exit(1);
 }
 const db = connect(config.databaseUrl);

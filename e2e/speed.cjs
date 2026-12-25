@@ -20,8 +20,7 @@ const wheel = async (page, dy, times) => { for (let i = 0; i < times; i++) { awa
   const real = await chromium.launch();
   try {
     const browser = { newContext: (o) => real.newContext({ baseURL: base, ...o }) };
-    const { hasTouch, isMobile, ...size } = phone; // wheel input needs a mouse
-    const [a, b] = await Promise.all([person(browser, 'speeda', 'Speed A', size), person(browser, 'speedb', 'Speed B')]);
+    const [a, b] = await Promise.all([person(browser, 'speeda', 'Speed A', phone), person(browser, 'speedb', 'Speed B')]);
     await db.query(`WITH me AS (SELECT id FROM users WHERE username = $1),
       u AS (INSERT INTO users (username, username_skeleton, display_name, password_hash) SELECT 'z' || substr(md5($1 || g), 1, 12), 'z', 'Friend ' || g, 'x' FROM generate_series(1, 199) g RETURNING id),
       c AS (INSERT INTO conversations (direct_key, created_by) SELECT u.id || ':seed', me.id FROM u, me RETURNING id, direct_key),
@@ -39,19 +38,19 @@ const wheel = async (page, dy, times) => { for (let i = 0; i < times; i++) { awa
       location.hash = '/';
     });
     await a.page.reload();
-    await expect(a.page.locator('.row')).toHaveCount(200);
+    await expect(a.page.locator('a.row[href^="#/chat/"]')).toHaveCount(200);
     await a.page.waitForTimeout(1500);
     const cdp = await a.page.context().newCDPSession(a.page);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 
     await a.page.mouse.move(200, 500);
     await record(a.page); await wheel(a.page, 90, 100); await report(a.page, 'Scrolling 200 chats');
-    await a.page.locator('.rows').evaluate((el) => { el.scrollTop = 0; });
+    await a.page.locator('.rows:visible').evaluate((el) => { el.scrollTop = 0; });
     await a.page.waitForTimeout(300);
-    const row = a.page.locator('.row', { hasText: 'Speed B' });
+    const row = a.page.locator('a.row[href^="#/chat/"]', { hasText: 'Speed B' });
     await row.scrollIntoViewIfNeeded();
     await a.page.waitForTimeout(300);
-    const before = await a.page.locator('.rows').evaluate((el) => el.scrollTop);
+    const before = await a.page.locator('.rows:visible').evaluate((el) => el.scrollTop);
     await record(a.page);
     const ms = await row.evaluate((el) => new Promise((ok) => { const t = performance.now(); el.click(); const look = () => document.querySelector('.bubble') ? requestAnimationFrame(() => ok(performance.now() - t)) : requestAnimationFrame(look); look(); }));
     await a.page.waitForTimeout(700);
@@ -66,6 +65,6 @@ const wheel = async (page, dy, times) => { for (let i = 0; i < times; i++) { awa
     await record(a.page); await a.page.keyboard.press('Enter'); await a.page.waitForTimeout(500); await report(a.page, 'Sending it');
     await a.page.getByRole('button', { name: 'Back to chats' }).click();
     await a.page.waitForTimeout(300);
-    console.log('Chat list kept its place:', Math.abs(before - (await a.page.locator('.rows').evaluate((el) => el.scrollTop))) < 2);
+    console.log('Chat list kept its place:', Math.abs(before - (await a.page.locator('.rows:visible').evaluate((el) => el.scrollTop))) < 2);
   } finally { await real.close(); server.kill(); await db.end(); }
 })().catch((e) => { console.error(e); process.exit(1); });

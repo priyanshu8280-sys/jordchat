@@ -44,4 +44,39 @@ async function startChat(a, b) {
 }
 const say = async (p, text) => { await p.page.getByRole('textbox', { name: 'Message' }).fill(text); await p.page.getByRole('button', { name: 'Send' }).click(); };
 const bubble = (p, text) => p.page.locator('.message', { hasText: text });
-module.exports = { person, login, startChat, say, bubble, phone, pc, password, expect };
+/** Makes someone the owner and opens the admin panel for them. */
+async function makeOwner(p) {
+  const pg = require('pg');
+  const db = new pg.Client(process.env.E2E_DATABASE_URL ?? 'postgres://jordchat@127.0.0.1:5433/jordchat_e2e');
+  await db.connect();
+  await db.query("UPDATE users SET role = 'owner', verified = true WHERE username = $1", [p.username]);
+  await db.end();
+  await p.page.reload();
+  await p.page.getByRole('link', { name: 'Settings' }).click();
+  await p.page.getByRole('link', { name: /Admin panel/ }).click();
+  await p.page.getByLabel('Password').fill(password);
+  await p.page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(p.page.getByRole('button', { name: 'New group' })).toBeVisible();
+}
+/** A test picture, drawn in the browser. */
+const picture = async (p, colour = '#2a7', width = 900, height = 700) => ({ name: 'id.png', mimeType: 'image/png', buffer: Buffer.from(await p.page.evaluate(([c, w, h]) => { const el = document.createElement('canvas'); el.width = w; el.height = h; const x = el.getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, w, h); return el.toDataURL('image/png').split(',')[1]; }, [colour, width, height]), 'base64') });
+/** Holds a finger on something, as on a phone. */
+async function longPress(page, locator) {
+  await locator.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(80);
+  const box = await locator.boundingBox();
+  const at = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + Math.min(30, box.height / 2)) };
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+  await page.waitForTimeout(560);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+async function swipe(page, locator, by) {
+  await locator.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const box = await locator.boundingBox(), y = Math.round(box.y + box.height / 2), x = Math.round(box.x + box.width / 2);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (by * i) / 6, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+module.exports = { makeOwner, picture, longPress, swipe, person, login, startChat, say, bubble, phone, pc, password, expect };

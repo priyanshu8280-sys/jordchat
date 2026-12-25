@@ -1,12 +1,17 @@
 /** Messages and chats saved on this device. */
+import type { Extras } from './crypto.ts';
+
 export type Status = 'pending' | 'waiting' | 'failed' | 'sent';
 export type Message = {
   key: string; conversationId: string; seq: number; id?: string; clientId: string; senderId: string;
   at: number; text: string | null; status: Status; ciphertext?: object;
-};
+  deleted?: boolean; reactions?: Record<string, string>;
+} & Extras;
+/** A saved copy of a starred message or post. */
+export type Star = { key: string; from: string; place: string; link: string; text: string; photo?: string; at: number };
 export type Peer = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo?: string | null; blocked: boolean; online: boolean; lastSeenAt: string | null };
 export type Chat = {
-  id: string; peer: Peer; lastSeq: number; createdAt: string; pinned: boolean; unread: number;
+  id: string; peer: Peer; lastSeq: number; createdAt: string; muted: boolean; unread: number;
   readSeq: number; deliveredSeq: number; peerReadSeq: number; peerDeliveredSeq: number;
   /** Newest message number saved here with nothing missing before it. */
   synced: number | null;
@@ -24,8 +29,10 @@ export class Store {
   private constructor(db: IDBDatabase) { this.db = db; }
 
   static async open(name: string) {
-    const request = indexedDB.open(name, 1);
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open(name, 2);
+    request.onupgradeneeded = (e) => {
+      if (e.oldVersion < 2) request.result.createObjectStore('stars', { keyPath: 'key' });
+      if (e.oldVersion >= 1) return;
       const m = request.result.createObjectStore('messages', { keyPath: 'key' });
       m.createIndex('order', ['conversationId', 'seq']);
       request.result.createObjectStore('chats', { keyPath: 'id' });
@@ -65,11 +72,16 @@ export class Store {
       cursor.onsuccess = () => {
         const c = cursor.result;
         if (!c || out.length >= limit) return ok(out.reverse());
-        out.push(c.value);
+        // Unsent reactions and deletions wait here too, but are not messages to show.
+        if (!c.value.act) out.push(c.value);
         c.continue();
       };
     });
   }
+  stars(): Promise<Star[]> { return done(this.at('stars').getAll()); }
+  star(s: Star) { return done(this.at('stars', 'readwrite').put(s)); }
+  unstar(key: string) { return done(this.at('stars', 'readwrite').delete(key)); }
+
   async unsent(): Promise<Message[]> {
     const all: Message[] = await done(this.at('messages').getAll());
     return all.filter((m) => m.status === 'pending' || m.status === 'waiting').sort((a, b) => a.seq - b.seq);

@@ -17,7 +17,7 @@ const username = str(20, { pattern: usernamePattern });
 
 export async function profile(q: Q, userId: string) {
   const { rows } = await q.query(
-    `SELECT id, username, display_name AS "displayName", bio, verified, show_presence AS "showPresence", created_at AS "createdAt",
+    `SELECT id, username, display_name AS "displayName", bio, verified, role, show_presence AS "showPresence", created_at AS "createdAt",
        (SELECT id FROM photos WHERE user_id = users.id) AS photo,
        (SELECT count(*)::int FROM recovery_codes WHERE user_id = users.id AND used_at IS NULL) AS "recoveryCodesLeft"
      FROM users WHERE id = $1`, [userId]);
@@ -55,6 +55,7 @@ export function publicAccountRoutes(app: FastifyInstance, db: Db, hub: Hub) {
           'INSERT INTO users (username, username_skeleton, display_name, password_hash) VALUES ($1,$2,$3,$4) RETURNING id',
           [b.username, skeleton(b.username), displayName, hash]);
         const userId = rows[0].id;
+        await q.query('INSERT INTO space_members (space_id, user_id, read_seq) SELECT id, $1, last_seq FROM spaces WHERE everyone_joins AND archived_at IS NULL', [userId]);
         const recoveryCodes = await replaceRecoveryCodes(q, userId);
         const session = await createSession(q, req, reply, userId);
         await logEvent(q, req, userId, 'registered');

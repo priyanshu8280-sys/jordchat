@@ -13,5 +13,5 @@ test('Android can install it, and phone and PC get their own layouts', async ({ 
   await a.page.setViewportSize(pc.viewport);
   expect((await tabs.boundingBox()).x).toBeLessThan(40);
   expect((await tabs.boundingBox()).height).toBeGreaterThan(600); // down the side on a PC
-  await expect(a.page.getByText('Choose a chat to start reading.')).toBeVisible();
+  await expect(a.page.getByText('Choose a chat or group to start reading.')).toBeVisible();
 });

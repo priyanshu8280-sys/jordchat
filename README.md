@@ -12,12 +12,12 @@ docker compose up --build
 
 Open http://localhost:8080. To be two people at once, use a normal window and a private window.
 
-## Give yourself the blue tick
+## Make yourself the owner
 
 Register any username first (names like "jordshivam" are reserved so nobody can fake them). Then:
 
 ```bash
-docker compose exec app node server/src/admin-cli.ts verify yourusername
+docker compose exec app node server/src/admin-cli.ts owner yourusername
 docker compose exec app node server/src/admin-cli.ts name yourusername Jord Shivam
 docker compose exec app node server/src/admin-cli.ts username yourusername jordshivam
 ```
@@ -31,11 +31,13 @@ This gives one link that opens as a website on a PC and installs as an app on An
 1. On neon.com, make a project and copy its connection string.
 2. On render.com, choose **New, Blueprint**, pick this GitHub repository, and paste the connection string as `DATABASE_URL`.
 3. Open the link Render gives you. On Android, use Chrome's menu, then **Add to home screen**.
-4. For the blue tick, register, then run this in Neon's SQL Editor with your own username:
+4. To become the owner, register, then run this in Neon's SQL Editor with your own username, and reload JordChat:
 
 ```sql
-UPDATE users SET verified = true, display_name = 'Jord Shivam' WHERE username = 'yourusername';
+UPDATE users SET role = 'owner', verified = true, display_name = 'Jord Shivam' WHERE username = 'yourusername';
 ```
+
+5. Open **Settings, Admin panel** and type your password. Under **Groups**, open **Main Group** and set who **DM to admin** goes to.
 
 This is for trying it out. The free app sleeps after 15 quiet minutes and takes about a minute to wake. Anyone with the link can register.
 

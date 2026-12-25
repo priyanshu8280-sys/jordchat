@@ -6,7 +6,7 @@ import { AppError } from './errors.ts';
 import type { Hub } from './hub.ts';
 import { digest, newDeviceId, newToken } from './secrets.ts';
 
-export type Auth = { userId: string; sessionId: string; deviceId: string; username: string; verified: boolean; accountAgeDays: number };
+export type Auth = { userId: string; sessionId: string; deviceId: string; username: string; verified: boolean; accountAgeDays: number; role: 'member' | 'admin' | 'owner'; adminOpen: boolean };
 
 const accessCookie = '__Host-jc_access';
 const refreshCookie = '__Host-jc_refresh';
@@ -38,13 +38,13 @@ export async function findAuth(db: Db, cookies: Record<string, string | undefine
   const token = cookies[accessCookie];
   if (!token) return null;
   const { rows } = await db.query(
-    `SELECT s.id, s.device_id, s.tokens_received, u.id AS user_id, u.username, u.verified, extract(epoch FROM now() - u.created_at)::float / 86400 AS age
+    `SELECT s.id, s.device_id, s.tokens_received, u.id AS user_id, u.username, u.verified, u.role, coalesce(s.admin_until > now(), false) AS admin_open, extract(epoch FROM now() - u.created_at)::float / 86400 AS age
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.access_hash = $1 AND s.revoked_at IS NULL AND s.access_expires_at > now() AND u.status = 'active'`,
     [digest(token)]);
   const r = rows[0];
   if (r && !r.tokens_received) await db.query('UPDATE sessions SET tokens_received = true WHERE id = $1', [r.id]);
-  return r ? { userId: r.user_id, sessionId: r.id, deviceId: r.device_id, username: r.username, verified: r.verified, accountAgeDays: r.age } : null;
+  return r ? { userId: r.user_id, sessionId: r.id, deviceId: r.device_id, username: r.username, verified: r.verified, accountAgeDays: r.age, role: r.role, adminOpen: r.admin_open } : null;
 }
 
 /** Ends sessions and deletes their encryption keys, so nobody encrypts to them again. */

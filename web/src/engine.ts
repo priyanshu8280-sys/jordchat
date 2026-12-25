@@ -2,11 +2,13 @@
 import { batch } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { api, ApiError, Offline, whenSignedOut } from './api.ts';
-import type { Crypto as CryptoType, Sealed } from './crypto.ts';
-import { PENDING, Store, wipe, type Chat, type Message, type Peer } from './store.ts';
+import type { Act, Crypto as CryptoType, Extras, Payload, Sealed } from './crypto.ts';
+import { PENDING, Store, wipe, type Chat, type Message, type Peer, type Star } from './store.ts';
 
-export type Me = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo: string | null; showPresence: boolean; createdAt: string; recoveryCodesLeft: number };
+export type Me = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo: string | null; role: 'member' | 'admin' | 'owner'; showPresence: boolean; createdAt: string; recoveryCodesLeft: number };
 type Session = { sessionId: string; deviceId: string };
+
+export type ChatList = { id: string; name: string; chats: string[] };
 
 export const [state, set] = createStore({
   phase: 'starting' as 'starting' | 'signed-out' | 'codes' | 'ready' | 'other-tab',
@@ -22,6 +24,8 @@ export const [state, set] = createStore({
   /** First unread message when the chat was opened. */
   newFrom: null as number | null,
   typing: {} as Record<string, number>,
+  lists: [] as ChatList[],
+  stars: {} as Record<string, Star>,
   notice: '',
 });
 
@@ -80,6 +84,8 @@ async function run(userId: string, session: Session, me?: Me) {
   else me = await store.info<Me>('me');
   const chats = Object.fromEntries((await store.chats()).map((c) => [c.id, { ...c, peer: { ...c.peer, online: false } }]));
   set({ me: me ?? null, sessionId: session.sessionId, chats, loaded: Object.keys(chats).length > 0, phase: state.codes.length ? 'codes' : 'ready' });
+  set({ stars: Object.fromEntries((await store.stars()).map((x) => [x.key, x])), lists: (await store.info<ChatList[]>('lists')) ?? [] });
+  for (const f of onStart) await f();
   navigator.storage?.persist?.().catch(() => {});
   connect();
   const { Crypto } = await import('./crypto.ts');
@@ -118,6 +124,15 @@ export async function logOut(scope: 'this' | 'all') {
   await wipe();
   location.replace('/');
 }
+
+/* ---------- groups and channels plug in here ---------- */
+
+const onStart: (() => unknown)[] = [], onSync: (() => Promise<unknown>)[] = [], onLive: ((event: any) => void)[] = [];
+export function plugIn(parts: { start: () => unknown; sync: () => Promise<unknown>; live: (event: any) => void }) {
+  onStart.push(parts.start); onSync.push(parts.sync); onLive.push(parts.live);
+}
+export const remember = (key: string, value: unknown) => (stopped ? undefined : store.saveInfo(key, JSON.parse(JSON.stringify(value))));
+export const recall = <T>(key: string) => store.info<T>(key);
 
 /* ---------- one job at a time ---------- */
 
@@ -193,6 +208,8 @@ function live(e: any) {
     case 'to_device': return void queue(collectKeys);
     case 'message': return void queue(() => incoming(e.message));
     case 'chats': return void queue(refreshChats);
+    case 'lists': return void queue(refreshLists);
+    case 'me': return void api('GET', '/api/me').then((r) => set('me', r.me), () => {});
     case 'devices': return void queue(async () => { await crypto_?.devicesChanged([e.user]); flush(); });
     case 'new_login': return notify('Someone just logged in to your account on another device. Check Settings, then Devices.');
     case 'receipt': {
@@ -209,6 +226,8 @@ function live(e: any) {
     case 'typing':
       set('typing', e.conversationId, Date.now());
       setTimeout(() => { if (Date.now() - (state.typing[e.conversationId] ?? 0) >= 3900) set('typing', e.conversationId, 0); }, 4000);
+      return;
+    default: for (const f of onLive) f(e);
   }
 }
 
@@ -236,8 +255,11 @@ async function refreshChats() {
   });
 }
 
+async function refreshLists() { setLists((await api('GET', '/api/lists')).lists); }
+export function setLists(lists: ChatList[]) { set('lists', reconcile(lists)); remember('lists', lists); }
+
 async function fullSync() {
-  await refreshChats();
+  await Promise.all([refreshChats(), refreshLists(), ...onSync.map((f) => f())]);
   if (!crypto_) return;
   await collectKeys();
   for (const c of Object.values(state.chats).sort((a, b) => time(b) - time(a))) if (c.synced === null || c.synced < c.lastSeq) await syncChat(c.id);
@@ -251,21 +273,45 @@ async function collectKeys() {
   // A key can arrive after its message. Try those again.
   const opened: Message[] = [];
   for (const m of await store.locked()) {
-    const text = await open_({ id: m.id!, conversationId: m.conversationId, senderId: m.senderId, clientId: m.clientId, ciphertext: m.ciphertext!, createdAt: new Date(m.at).toISOString() });
-    if (text !== null) opened.push({ ...m, text, ciphertext: undefined });
+    const payload = await open_({ id: m.id!, conversationId: m.conversationId, senderId: m.senderId, clientId: m.clientId, ciphertext: m.ciphertext!, createdAt: new Date(m.at).toISOString() });
+    if (!payload) continue;
+    if (payload.act) { await store.deleteMessage(m.key); await apply(m.conversationId, m.senderId, payload.act); if (state.openId === m.conversationId) set('messages', (l) => l.filter((x) => x.key !== m.key)); }
+    else opened.push({ ...m, ...parts(payload), ciphertext: undefined });
   }
   await store.saveMessages(opened);
   opened.forEach(show);
 }
 
-const open_ = (m: Sealed) => crypto_!.decrypt(m).then((p) => p.text, () => null);
-type Incoming = Sealed & { seq: number };
+const open_ = (m: Sealed) => crypto_!.decrypt(m).catch(() => null);
+type Incoming = Sealed & { seq: number; silent?: boolean };
+const keyOf = (conversationId: string, from: string, cid: string) => `${conversationId}|${from}|${cid}`;
+const parts = ({ text, reply, photo, post, forwarded, act }: Payload) => ({ text, reply, photo, post, forwarded, act });
 
 async function toLocal(m: Incoming): Promise<Message> {
-  const key = `${m.conversationId}|${m.senderId}|${m.clientId}`;
+  const key = keyOf(m.conversationId, m.senderId, m.clientId);
+  const base = { key, conversationId: m.conversationId, seq: m.seq, id: m.id, clientId: m.clientId, senderId: m.senderId, at: Date.parse(m.createdAt), status: 'sent' as const };
+  if ((m.ciphertext as { erased?: boolean }).erased) return { ...base, text: '', deleted: true };
   const known = await store.message(key);
-  const text = known?.text ?? (await open_(m));
-  return { key, conversationId: m.conversationId, seq: m.seq, id: m.id, clientId: m.clientId, senderId: m.senderId, at: Date.parse(m.createdAt), text, status: 'sent', ...(text === null && { ciphertext: m.ciphertext }) };
+  if (known && known.text !== null) return { ...known, ...base };
+  const payload = await open_(m);
+  return payload ? { ...base, ...parts(payload) } : { ...base, text: null, ciphertext: m.ciphertext };
+}
+
+/** Carries out a reaction or deletion on the message it points to. */
+async function apply(conversationId: string, by: string, act: Act) {
+  const target = await store.message(keyOf(conversationId, act.from, act.cid));
+  if (!target || target.deleted) return;
+  let next: Message;
+  if (act.type === 'delete') {
+    if (by !== act.from) return; // only the writer can delete for everyone
+    next = { ...target, text: '', deleted: true, photo: undefined, post: undefined, reply: undefined, reactions: undefined, ciphertext: undefined };
+  } else {
+    const reactions = { ...target.reactions };
+    if (act.emoji) reactions[by] = act.emoji; else delete reactions[by];
+    next = { ...target, reactions };
+  }
+  await store.saveMessages([next]);
+  show(next);
 }
 
 async function incoming(m: Incoming) {
@@ -274,7 +320,7 @@ async function incoming(m: Incoming) {
   if (!c) await mergeChat((await api('GET', '/api/conversations/' + m.conversationId)).conversation);
   else {
     if (m.seq <= (c.synced ?? 0)) return;
-    set('chats', c.id, { lastSeq: Math.max(c.lastSeq, m.seq), unread: m.senderId === state.me!.id ? c.unread : c.unread + 1 });
+    set('chats', c.id, { lastSeq: Math.max(c.lastSeq, m.seq), unread: m.silent || m.senderId === state.me!.id ? c.unread : c.unread + 1 });
     set('typing', c.id, 0);
     if (c.synced === m.seq - 1) return store_(c.id, [await toLocal(m)], m.seq);
   }
@@ -283,8 +329,10 @@ async function incoming(m: Incoming) {
 
 /** Saves first, then moves the marker, so a crash in between repeats work instead of losing a message. */
 async function store_(id: string, list: Message[], synced: number) {
-  await store.saveMessages(list);
-  batch(() => { list.forEach(show); set('chats', id, 'synced', synced); });
+  const visible = list.filter((m) => !m.act);
+  await store.saveMessages(visible);
+  batch(() => { visible.forEach(show); set('chats', id, 'synced', synced); });
+  for (const m of list) if (m.act) await apply(id, m.senderId, m.act);
   await saveChat(id);
   receipts(id);
 }
@@ -300,13 +348,17 @@ async function syncChat(id: string) {
     return store_(id, local, Math.max(chat.lastSeq, messages.at(-1)?.seq ?? 0));
   }
   for (;;) {
-    const { messages } = await api('GET', `/api/conversations/${id}/messages?after=${state.chats[id]!.synced}&limit=200`);
+    const { messages } = await api('GET', `/api/conversations/${id}/messages?after=${state.chats[id]!.synced}&limit=50`);
     if (!messages.length) return;
     await crypto_!.receive();
     await store_(id, await Promise.all(messages.map(toLocal)), messages.at(-1).seq);
-    if (messages.length < 200) return;
+    if (messages.length < 50) return;
   }
 }
+
+/** One line for the chat list. */
+export const summary = (m: Pick<Message, 'text' | 'deleted' | 'photo' | 'post'>) =>
+  m.deleted ? 'Message deleted' : m.text === null ? null : m.post ? `Asked about an ID: ${m.text}` : m.photo ? '📷 ' + (m.text || 'Photo') : m.text;
 
 /** Messages that just appeared, so the screen animates them once. */
 export const fresh = new Set<string>();
@@ -316,10 +368,11 @@ function show(m: Message) {
   batch(() => {
     const p = state.chats[m.conversationId]?.preview;
     if (state.chats[m.conversationId] && (!p || m.seq >= p.seq || p.seq >= PENDING))
-      set('chats', m.conversationId, 'preview', { text: m.text, senderId: m.senderId, at: m.at, seq: m.seq, status: m.status });
+      set('chats', m.conversationId, 'preview', { text: summary(m), senderId: m.senderId, at: m.at, seq: m.seq, status: m.status });
     if (m.conversationId !== state.openId) return;
     set('messages', produce((list) => {
       const at = list.findIndex((x) => x.key === m.key);
+      if (at < 0 && state.hasOlder && list[0] && m.seq < list[0].seq) return; // belongs to a part not loaded yet
       const old = at >= 0 ? list.splice(at, 1)[0]! : null;
       let i = list.length;
       while (i && list[i - 1]!.seq > m.seq) i--;
@@ -351,14 +404,26 @@ export const markRead = () => { if (state.openId && !stopped) receipts(state.ope
 
 /* ---------- sending ---------- */
 
-export async function send(conversationId: string, text: string) {
+export async function send(conversationId: string, text: string, extras: Extras = {}) {
   const clientId = crypto.randomUUID();
   const at = Date.now();
-  const m: Message = { key: `${conversationId}|${state.me!.id}|${clientId}`, conversationId, seq: PENDING + at, clientId, senderId: state.me!.id, at, text, status: 'pending' };
-  show(m);
+  const m: Message = { ...extras, key: keyOf(conversationId, state.me!.id, clientId), conversationId, seq: PENDING + at, clientId, senderId: state.me!.id, at, text, status: 'pending' };
+  if (extras.act) await apply(conversationId, m.senderId, extras.act);
+  else show(m);
   await store.saveMessages([m]);
   saveChat(conversationId);
   flush();
+}
+const pointAt = (m: Message) => ({ cid: m.clientId, from: m.senderId });
+export const react = (m: Message, emoji: string | null) => send(m.conversationId, '', { act: { type: 'react', ...pointAt(m), emoji } });
+export async function deleteForEveryone(m: Message) {
+  if (m.seq >= PENDING) return discardMessage(m);
+  await send(m.conversationId, '', { act: { type: 'delete', ...pointAt(m) } });
+}
+
+export async function star(s: Star) {
+  if (state.stars[s.key]) { await store.unstar(s.key); set('stars', produce((all) => { delete all[s.key]; })); }
+  else { const copy = JSON.parse(JSON.stringify(s)); await store.star(copy); set('stars', s.key, copy); }
 }
 
 let flushing = false;
@@ -380,9 +445,10 @@ export async function flush() {
           if (e.code === 'too_many') { setTimeout(flush, (e.data.retryAfter + 1) * 1000); continue; }
           if (e.code === 'signed_out') return;
           if (e.status >= 500) { setTimeout(flush, 5000); continue; }
+          if (m.act && e.code !== 'no_devices') { await store.deleteMessage(m.key); notify(e.message); continue; }
           const next: Message = { ...m, status: e.code === 'no_devices' ? 'waiting' : 'failed' };
           await store.saveMessages([next]);
-          show(next);
+          if (!m.act) show(next);
           if (e.code !== 'no_devices') notify(e.message);
         }
       }
@@ -395,11 +461,12 @@ async function deliver(m: Message) {
   if (!peer) return;
   for (let i = 0; ; i++) {
     try {
-      const sealed = await crypto_!.encrypt(m.conversationId, [peer], { v: 1, cid: m.clientId, from: m.senderId, text: m.text! });
-      const { message } = await api('POST', `/api/conversations/${m.conversationId}/messages`, { clientId: m.clientId, ...sealed });
-      const sent: Message = { ...m, id: message.id, seq: message.seq, at: Date.parse(message.createdAt), status: 'sent' };
-      await store.saveMessages([sent]);
-      show(sent);
+      const sealed = await crypto_!.encrypt(m.conversationId, [peer], JSON.parse(JSON.stringify({ v: 1, cid: m.clientId, from: m.senderId, ...parts(m as unknown as Payload) })));
+      const { message } = await api('POST', `/api/conversations/${m.conversationId}/messages`, { clientId: m.clientId, ...sealed, ...(m.act && { silent: true }), ...(m.act?.type === 'delete' && { erases: m.act.cid }) });
+      // Read it again: a reaction or deletion may have changed it while it was on its way.
+      const sent: Message = { ...((await store.message(m.key)) ?? m), id: message.id, seq: message.seq, at: Date.parse(message.createdAt), status: 'sent' };
+      if (m.act) await store.deleteMessage(m.key);
+      else { await store.saveMessages([sent]); show(sent); }
       const c = state.chats[m.conversationId]!;
       set('chats', c.id, { lastSeq: Math.max(c.lastSeq, sent.seq), readSeq: Math.max(c.readSeq, sent.seq), ...((c.synced ?? 0) === sent.seq - 1 && { synced: sent.seq }) });
       if (state.chats[c.id]!.synced !== sent.seq) queue(() => syncChat(c.id)); // something arrived in between
@@ -420,7 +487,7 @@ export async function discardMessage(m: Message) {
   await store.deleteMessage(m.key);
   set('messages', (l) => l.filter((x) => x.key !== m.key));
   const [last] = await store.page(m.conversationId, Infinity, 1);
-  set('chats', m.conversationId, 'preview', last ? { text: last.text, senderId: last.senderId, at: last.at, seq: last.seq, status: last.status } : null);
+  set('chats', m.conversationId, 'preview', last ? { text: summary(last), senderId: last.senderId, at: last.at, seq: last.seq, status: last.status } : null);
   saveChat(m.conversationId);
 }
 
@@ -454,10 +521,18 @@ export async function startChat(user: Pick<Peer, 'id'>) {
   saveChat(conversation.id);
   return conversation.id as string;
 }
-export async function pin(id: string, pinned: boolean) {
-  set('chats', id, 'pinned', pinned);
-  try { await api('PUT', `/api/conversations/${id}/pin`, { pinned }); saveChat(id); } catch (e) { set('chats', id, 'pinned', !pinned); notify(explain(e)); }
+export async function mute(id: string, muted: boolean) {
+  set('chats', id, 'muted', muted);
+  try { await api('PUT', `/api/conversations/${id}/mute`, { muted }); saveChat(id); } catch (e) { set('chats', id, 'muted', !muted); notify(explain(e)); }
 }
+/** Clears the unread count without opening the chat. */
+export function clearUnread(id: string) {
+  const c = state.chats[id]!;
+  set('chats', id, { unread: 0, readSeq: c.lastSeq });
+  saveChat(id);
+  api('POST', `/api/conversations/${id}/receipts`, { read: c.lastSeq }).catch((e) => notify(explain(e)));
+}
+export const recent = (id: string) => store.page(id, Infinity, 40);
 export async function block(chatId: string, blocked: boolean) {
   await api(blocked ? 'PUT' : 'DELETE', '/api/blocks/' + state.chats[chatId]!.peer.id);
   set('chats', chatId, 'peer', { blocked, ...(blocked && { online: false, lastSeenAt: null }) });

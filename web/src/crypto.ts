@@ -7,7 +7,13 @@ import {
 } from '@matrix-org/matrix-sdk-crypto-wasm';
 
 export type Api = (method: string, path: string, body?: unknown) => Promise<any>;
-export type Payload = { v: 1; cid: string; from: string; text: string };
+export type Quote = { cid: string; from: string; text: string };
+/** A group post sent along, so the other person sees exactly which one is meant. */
+export type SharedPost = { postId: string; space: string; text: string; photo?: string };
+export type Act = { type: 'react'; cid: string; from: string; emoji: string | null } | { type: 'delete'; cid: string; from: string };
+/** Everything here is sealed. Photos are small JPEGs in base64. */
+export type Extras = { reply?: Quote; photo?: string; post?: SharedPost; forwarded?: boolean; act?: Act };
+export type Payload = { v: 1; cid: string; from: string; text: string } & Extras;
 export type Sealed = { id: string; conversationId: string; senderId: string; clientId: string; ciphertext: object; createdAt: string };
 
 const user = (id: string) => new UserId(`@${id}:jordchat`);

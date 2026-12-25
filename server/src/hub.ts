@@ -27,6 +27,12 @@ export class Hub {
     for (const id of new Set(userIds))
       for (const c of this.users.get(id) ?? []) if (c.sessionId !== exceptSession && c.socket.readyState === 1) c.socket.send(text);
   }
+  sendAll(event: object) {
+    this.send([...this.users.keys()], event);
+  }
+  count() {
+    return this.users.size;
+  }
   sendToSession(userId: string, sessionId: string, event: object) {
     for (const c of this.users.get(userId) ?? []) if (c.sessionId === sessionId && c.socket.readyState === 1) c.socket.send(JSON.stringify(event));
   }

@@ -29,7 +29,7 @@ const env = { ...process.env, PORT: String(port), ORIGIN: base, LIMIT_SCALE: '10
     const talk = [[me, 'Can you value my ID?'], [boss, 'Yes. Send your X-Suit and supercar list.'], [me, 'Two X-Suits, one supercar'], [me, 'Level 74'], [boss, 'Good account. Send the UID and I will check it.'], [boss, 'Never share your password with anyone, not even me.'], [me, 'Sending it now 🔥']];
     for (const [p, text] of talk) {
       await say(p, text);
-      if (text === talk[0][1]) await boss.page.locator('.row').first().click();
+      if (text === talk[0][1]) await boss.page.locator('a.row[href^="#/chat/"]').first().click();
       await expect(bubble(p === me ? boss : me, text)).toBeVisible();
     }
     await expect(me.page.getByRole('img', { name: 'Read' }).last()).toBeVisible();
@@ -39,14 +39,13 @@ const env = { ...process.env, PORT: String(port), ORIGIN: base, LIMIT_SCALE: '10
     await me.page.locator('.safety').waitFor();
     await me.page.waitForTimeout(300);
     await shot(me, '05-details-dark');
-    await me.page.getByRole('button', { name: 'Pin chat' }).click();
     await me.page.getByRole('button', { name: 'Close' }).click();
     await me.page.getByRole('button', { name: 'Back to chats' }).click();
     await me.page.waitForTimeout(300);
     await shot(me, '02-list-dark'); await dark(me, false); await shot(me, '02-list-light');
     await me.page.getByRole('link', { name: 'Settings' }).click(); await shot(me, '06-settings-light');
     await startChat(boss, asha); await say(boss, 'New arrivals are up. Want first look?');
-    await boss.page.locator('.row', { hasText: 'Sam' }).click();
+    await boss.page.locator('a.row[href^="#/chat/"]', { hasText: 'Sam' }).click();
     await boss.page.waitForTimeout(500);
     await shot(boss, '07-pc-light'); await dark(boss, true); await shot(boss, '08-pc-dark');
   } finally { await real.close(); server.kill(); }

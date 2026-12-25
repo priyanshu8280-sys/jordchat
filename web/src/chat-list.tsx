@@ -1,10 +1,13 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { api } from './api.ts';
-import { explain, startChat, state, time } from './engine.ts';
+import { chatsByTime, Lists, SpaceIcon } from './dialogs.tsx';
+import { clearUnread, explain, mute, notify, startChat, state } from './engine.ts';
 import { shortTime } from './format.ts';
+import { hold, openMenu, Swipe, type Item } from './menu.tsx';
+import { clearSpace, isAdmin, muteSpace, spaces, type Space } from './spaces.ts';
 import type { Chat, Peer } from './store.ts';
 import { Ticks } from './ticks.tsx';
-import { Avatar, Icon, IconButton, Logo, Name, Tabs, Verified } from './ui.tsx';
+import { Avatar, Icon, IconButton, Logo, Name, Verified } from './ui.tsx';
 
 export const go = (path: string) => { location.hash = path; };
 
@@ -14,51 +17,90 @@ const SearchBox = (p: { label: string; value: string; onInput: (value: string) =
 );
 
 export function ChatList(p: { current: string | null }) {
-  const [filter, setFilter] = createSignal<'all' | 'unread' | 'pinned'>('all');
+  const [filter, setFilter] = createSignal('all');
   const [query, setQuery] = createSignal('');
-  const all = createMemo(() => Object.values(state.chats).sort((a, b) => Number(b.pinned) - Number(a.pinned) || time(b) - time(a)));
-  const unread = createMemo(() => all().filter((c) => c.unread > 0).length);
-  const shown = createMemo(() => {
-    const q = query().trim().toLowerCase().replace(/^@/, '');
-    return all().filter((c) => (filter() === 'all' || (filter() === 'unread' ? c.unread > 0 : c.pinned)) && (!q || c.peer.displayName.toLowerCase().includes(q) || c.peer.username.includes(q)));
-  });
+  const [listsFor, setListsFor] = createSignal<string | null | false>(false);
+  const words = () => query().trim().toLowerCase().replace(/^@/, '');
+  const list = () => state.lists.find((l) => l.id === filter());
+  const top = createMemo(() => (list() ? [] : spaces.list.filter((s) => s.pinned && s.joined && (filter() === 'all' || s.unread > 0) && s.name.toLowerCase().includes(words()))));
+  const shown = createMemo(() => chatsByTime().filter((c) => (list() ? list()!.chats.includes(c.id) : filter() === 'all' || c.unread > 0) && (c.peer.displayName.toLowerCase().includes(words()) || c.peer.username.includes(words()))));
+  const unread = createMemo(() => Object.values(state.chats).filter((c) => c.unread > 0).length + spaces.list.filter((s) => s.pinned && s.joined && s.unread > 0).length);
+  const Chip = (c: { value: string; children: JSX.Element }) => <button type="button" aria-pressed={filter() === c.value || (c.value === 'all' && filter() !== 'unread' && !list())} onClick={() => setFilter(c.value)}>{c.children}</button>;
   return (
     <section class="list-pane" aria-label="Chats">
       <header class="bar"><Logo /><Name /><IconButton icon="pencil" label="New chat" onClick={() => go('/contacts')} /></header>
       <h1 class="title">Chats</h1>
       <SearchBox label="Search conversations" value={query()} onInput={setQuery} />
-      <Tabs class="filters" label="Filter chats" value={filter()} onChange={setFilter} options={[['all', 'All'], ['unread', <>Unread <Show when={unread()}><em>{unread()}</em></Show></>], ['pinned', 'Pinned']]} />
+      <div class="chips" role="group" aria-label="Filter chats">
+        <Chip value="all">All</Chip><Chip value="unread">Unread <Show when={unread()}><em>{unread()}</em></Show></Chip>
+        <For each={state.lists}>{(l) => <Chip value={l.id}>{l.name}</Chip>}</For>
+        <button type="button" class="add" aria-label="Your lists" title="Your lists" onClick={() => setListsFor(null)}><Icon name="plus" /></button>
+      </div>
       <Show when={state.link === 'offline'}><p class="offline" role="status">Waiting for connection. New messages will be sent when you are back.</p></Show>
       <div class="rows">
-        <For each={shown()} fallback={<Empty filtered={query() !== '' || filter() !== 'all'} onAdd={() => go('/contacts')} />}>{(c, i) => (
-          <>
-            <Show when={c.pinned && i() === 0}><h2 class="group"><Icon name="pin" />Pinned</h2></Show>
-            <Show when={!c.pinned && i() > 0 && shown()[i() - 1]!.pinned}><h2 class="group">All chats</h2></Show>
-            <Row chat={c} selected={p.current === c.id} />
-          </>
-        )}</For>
+        <For each={top()}>{(s) => <SpaceRow space={s} current={p.current === s.id} pin />}</For>
+        <For each={shown()} fallback={<Show when={!top().length || filter() === 'all'}><Empty filtered={query() !== '' || filter() !== 'all'} onAdd={() => go('/contacts')} /></Show>}>{(c) => <ChatRow chat={c} selected={p.current === c.id} onLists={() => setListsFor(c.id)} />}</For>
       </div>
+      <Show when={listsFor() !== false}><Lists chatId={listsFor() as string | null} onClose={() => setListsFor(false)} /></Show>
     </section>
   );
 }
 
-function Row(p: { chat: Chat; selected: boolean }) {
+function ChatRow(p: { chat: Chat; selected: boolean; onLists: () => void }) {
   const c = () => p.chat;
   const mine = () => c().preview?.senderId === state.me?.id;
+  const read = (): Item | null => (c().unread ? { icon: 'check', label: 'Mark as read', act: () => clearUnread(c().id) } : null);
+  const quiet = (): Item => ({ icon: c().muted ? 'bell' : 'mute', label: c().muted ? 'Unmute' : 'Mute', act: () => mute(c().id, !c().muted) });
+  const menu = (x: number, y: number) => openMenu({ x, y, items: [read(), quiet(), { icon: 'tag' as const, label: 'Add to list', act: p.onLists }].filter((i): i is Item => !!i) });
   return (
-    <a class="row" href={'#/chat/' + c().id} aria-current={p.selected ? 'page' : undefined}>
-      <Avatar id={c().peer.id} name={c().peer.displayName} photo={c().peer.photo} online={c().peer.online} />
-      <span class="row-main">
-        <span class="row-line"><b>{c().peer.displayName}</b><Show when={c().peer.verified}><Verified /></Show><time classList={{ hot: c().unread > 0 }}>{c().preview ? shortTime(c().preview!.at) : ''}</time></span>
-        <span class="row-line dim">
-          <Show when={!state.typing[c().id]} fallback={<span class="typing">typing</span>}>
-            <Show when={mine() && c().preview}><Ticks status={c().preview!.status} seq={c().preview!.seq} chat={c()} /></Show>
-            <span class="preview">{c().preview ? c().preview!.text ?? 'Message could not be opened' : c().gap ? 'Earlier messages are on your other device' : 'Say hello'}</span>
-          </Show>
-          <Show when={c().unread}><span class="count" aria-label={`${c().unread} unread`}>{c().unread > 99 ? '99+' : c().unread}</span></Show>
+    <Swipe right={read()} left={quiet()}>
+      <a class="row" href={'#/chat/' + c().id} aria-current={p.selected ? 'page' : undefined} draggable={false} {...hold(menu)}>
+        <Avatar id={c().peer.id} name={c().peer.displayName} photo={c().peer.photo} online={c().peer.online} />
+        <span class="row-main">
+          <span class="row-line"><b>{c().peer.displayName}</b><Show when={c().peer.verified}><Verified /></Show><Show when={c().muted}><Icon name="mute" /></Show><time classList={{ hot: c().unread > 0 }}>{c().preview ? shortTime(c().preview!.at) : ''}</time></span>
+          <span class="row-line dim">
+            <Show when={!state.typing[c().id]} fallback={<span class="typing">typing</span>}>
+              <Show when={mine() && c().preview}><Ticks status={c().preview!.status} seq={c().preview!.seq} chat={c()} /></Show>
+              <span class="preview">{c().preview ? c().preview!.text ?? 'Message could not be opened' : c().gap ? 'Earlier messages are on your other device' : 'Say hello'}</span>
+            </Show>
+            <Show when={c().unread}><span class="count" classList={{ quiet: c().muted }} aria-label={`${c().unread} unread`}>{c().unread > 99 ? '99+' : c().unread}</span></Show>
+          </span>
         </span>
-      </span>
-    </a>
+      </a>
+    </Swipe>
+  );
+}
+
+export function SpaceRow(p: { space: Space; current: boolean; pin?: boolean }) {
+  const s = () => p.space;
+  const attempt = (work: Promise<unknown>) => work.catch((e) => notify(explain(e)));
+  const read = (): Item | null => (s().unread ? { icon: 'check', label: 'Mark as read', act: () => clearSpace(s()) } : null);
+  const quiet = (): Item | null => (s().joined ? { icon: s().muted ? 'bell' : 'mute', label: s().muted ? 'Unmute' : 'Mute', act: () => attempt(muteSpace(s(), !s().muted)) } : null);
+  return (
+    <Swipe right={read()} left={quiet()}>
+      <a class="row" href={'#/space/' + s().id} aria-current={p.current ? 'page' : undefined} draggable={false} {...hold((x, y) => { const items = [read(), quiet()].filter((i): i is Item => !!i); if (items.length) openMenu({ x, y, items }); })}>
+        <SpaceIcon space={s()} />
+        <span class="row-main">
+          <span class="row-line"><b>{s().name}</b><Show when={p.pin}><Icon name="pin" /></Show><Show when={s().muted}><Icon name="mute" /></Show><time classList={{ hot: s().unread > 0 }}>{s().last ? shortTime(Date.parse(s().last!.at)) : ''}</time></span>
+          <span class="row-line dim"><span class="preview">{s().last ? (s().last!.photos ? '📷 ' : '') + (s().last!.text || 'Photo') : s().description || 'Nothing posted yet'}</span>
+            <Show when={s().joined} fallback={<span class="join">Join</span>}><Show when={s().unread}><span class="count" classList={{ quiet: s().muted }} aria-label={`${s().unread} unread`}>{s().unread > 99 ? '99+' : s().unread}</span></Show></Show></span>
+        </span>
+      </a>
+    </Swipe>
+  );
+}
+
+export function SpaceList(p: { kind: 'group' | 'channel'; current: string | null }) {
+  const [query, setQuery] = createSignal('');
+  const all = createMemo(() => spaces.list.filter((s) => s.kind === p.kind && s.name.toLowerCase().includes(query().trim().toLowerCase())));
+  const title = () => (p.kind === 'group' ? 'Groups' : 'Channels');
+  return (
+    <section class="list-pane" aria-label={title()}>
+      <header class="bar"><Logo /><Name /><Show when={isAdmin()}><IconButton icon="shield" label="Admin panel" onClick={() => go('/admin')} /></Show></header>
+      <h1 class="title">{title()}</h1>
+      <SearchBox label={`Search ${title().toLowerCase()}`} value={query()} onInput={setQuery} />
+      <div class="rows"><For each={all()} fallback={<p class="hint">{query() ? 'Nothing matches.' : `No ${title().toLowerCase()} yet.`}</p>}>{(s) => <SpaceRow space={s} current={p.current === s.id} pin={s.pinned} />}</For></div>
+    </section>
   );
 }
 
@@ -66,7 +108,7 @@ const Empty = (p: { filtered: boolean; onAdd: () => void }) => (
   <Show when={state.loaded} fallback={<div class="empty"><p>Loading your chats</p></div>}>
     <div class="empty">
       <Show when={!p.filtered} fallback={<p>No chats match.</p>}>
-        <Logo /><h2>No chats yet</h2><p>Find someone by their username. Admins have a blue tick next to their name.</p>
+        <h2>No private chats yet</h2><p>Hold an ID in Main Group to message the admin, or find someone by username. Real admins have a blue tick.</p>
         <button type="button" class="primary" onClick={p.onAdd}>Start a chat</button>
       </Show>
     </div>
@@ -105,8 +147,8 @@ export function Contacts() {
   );
   return (
     <section class="list-pane" aria-label="Contacts">
-      <header class="bar"><Logo /><Name /></header>
-      <h1 class="title">Contacts</h1>
+      <header class="bar"><IconButton icon="back" label="Back to chats" onClick={() => go('/')} /><Logo /><Name /></header>
+      <h1 class="title">New chat</h1>
       <SearchBox label="Find people by username" value={query()} onInput={search} />
       <div class="rows">
         <Show when={known().length}><h2 class="group">Your people</h2><For each={known()}>{(u) => <Person user={u} />}</For></Show>

@@ -19,14 +19,14 @@ export async function memberIds(q: Q, conversationId: string, userId: string): P
 const blockedBetween = async (q: Q, me: string, others: string[]) =>
   Boolean((await q.query('SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = ANY($2)) OR (blocked_id = $1 AND blocker_id = ANY($2))', [me, others])).rowCount);
 
-const messageColumns = 'id, conversation_id AS "conversationId", seq, sender_id AS "senderId", client_id AS "clientId", ciphertext, created_at AS "createdAt"';
+const messageColumns = 'id, conversation_id AS "conversationId", seq, sender_id AS "senderId", client_id AS "clientId", ciphertext, silent, created_at AS "createdAt"';
 
 export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
   const list = async (userId: string, only?: string) => {
     const { rows } = await db.query(
-      `SELECT c.id, c.last_seq AS "lastSeq", c.created_at AS "createdAt", m.pinned_at IS NOT NULL AS pinned, m.read_seq AS "readSeq",
+      `SELECT c.id, c.last_seq AS "lastSeq", c.created_at AS "createdAt", m.muted, m.read_seq AS "readSeq",
          m.delivered_seq AS "deliveredSeq", p.read_seq AS "peerReadSeq", p.delivered_seq AS "peerDeliveredSeq",
-         (SELECT count(*)::int FROM messages x WHERE x.conversation_id = c.id AND x.seq > m.read_seq AND x.sender_id <> $1) AS unread,
+         (SELECT count(*)::int FROM messages x WHERE x.conversation_id = c.id AND x.seq > m.read_seq AND x.sender_id <> $1 AND NOT x.silent) AS unread,
          u.id AS "peerId", u.username, u.display_name AS "displayName", u.bio, u.verified, u.show_presence, u.last_seen_at, (SELECT id FROM photos WHERE user_id = u.id) AS photo,
          EXISTS (SELECT 1 FROM blocks WHERE blocker_id = $1 AND blocked_id = u.id) AS blocked,
          EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $1) AS blocked_me,
@@ -93,17 +93,19 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
   });
 
   app.post('/api/conversations/:id/messages', {
-    bodyLimit: 100_000,
+    bodyLimit: 260_000,
     schema: { params, body: { type: 'object', additionalProperties: false, required: ['clientId', 'devices', 'ciphertext'], properties: {
       clientId: uuid,
+      silent: { type: 'boolean' },
+      erases: uuid,
       devices: { type: 'array', maxItems: 200, items: { type: 'string', maxLength: 40 } },
       ciphertext: { type: 'object', additionalProperties: false, required: ['algorithm', 'ciphertext', 'session_id'], properties: {
-        algorithm: { const: 'm.megolm.v1.aes-sha2' }, ciphertext: { type: 'string', maxLength: 60_000 }, session_id: { type: 'string', maxLength: 100 },
+        algorithm: { const: 'm.megolm.v1.aes-sha2' }, ciphertext: { type: 'string', maxLength: 240_000 }, session_id: { type: 'string', maxLength: 100 },
         sender_key: { type: 'string', maxLength: 100 }, device_id: { type: 'string', maxLength: 100 } } } } } },
   }, async (req) => {
     const { id } = req.params as { id: string };
     const { userId, sessionId, deviceId } = req.auth;
-    const b = req.body as { clientId: string; devices: string[]; ciphertext: object };
+    const b = req.body as { clientId: string; devices: string[]; ciphertext: object; silent?: boolean; erases?: string };
     throttle('send:' + userId, 40, 3);
     const members = await memberIds(db, id, userId);
     const others = members.filter((m) => m !== userId);
@@ -120,9 +122,11 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
       if (wrong.length || b.devices.some((d) => !devices.some((x) => x.device_id === d)))
         throw new AppError(409, 'devices_changed', 'Devices changed.', { users: wrong.length ? wrong : members });
       const { rows } = await q.query(
-        `WITH c AS (UPDATE conversations SET last_seq = last_seq + 1, last_message_at = now() WHERE id = $1 RETURNING last_seq)
-         INSERT INTO messages (conversation_id, seq, sender_id, client_id, ciphertext) SELECT $1, last_seq, $2, $3, $4 FROM c RETURNING ${messageColumns}`,
-        [id, userId, b.clientId, b.ciphertext]);
+        `WITH c AS (UPDATE conversations SET last_seq = last_seq + 1, last_message_at = CASE WHEN $5 THEN last_message_at ELSE now() END WHERE id = $1 RETURNING last_seq)
+         INSERT INTO messages (conversation_id, seq, sender_id, client_id, ciphertext, silent) SELECT $1, last_seq, $2, $3, $4, $5 FROM c RETURNING ${messageColumns}`,
+        [id, userId, b.clientId, b.ciphertext, b.silent ?? false]);
+      // Deleting for everyone also removes the locked copy kept here. Only your own messages can be erased.
+      if (b.erases) await q.query(`UPDATE messages SET ciphertext = '{"erased": true}' WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`, [id, userId, b.erases]);
       await q.query('UPDATE conversation_members SET read_seq = $3, delivered_seq = $3 WHERE conversation_id = $1 AND user_id = $2', [id, userId, rows[0].seq]);
       return { message: rows[0], isNew: true };
     });
@@ -145,12 +149,44 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     return {};
   });
 
-  app.put('/api/conversations/:id/pin', { schema: { params, body: { type: 'object', properties: { pinned: { type: 'boolean' } }, required: ['pinned'] } } }, async (req) => {
+  app.put('/api/conversations/:id/mute', { schema: { params, body: { type: 'object', additionalProperties: false, properties: { muted: { type: 'boolean' } }, required: ['muted'] } } }, async (req) => {
     const { id } = req.params as { id: string };
     await memberIds(db, id, req.auth.userId);
-    await db.query('UPDATE conversation_members SET pinned_at = CASE WHEN $3 THEN now() END WHERE conversation_id = $1 AND user_id = $2', [id, req.auth.userId, (req.body as { pinned: boolean }).pinned]);
+    await db.query('UPDATE conversation_members SET muted = $3 WHERE conversation_id = $1 AND user_id = $2', [id, req.auth.userId, (req.body as { muted: boolean }).muted]);
     hub.send([req.auth.userId], { t: 'chats' }, req.auth.sessionId);
     return {};
+  });
+
+  // Lists: a person's own way of sorting chats, such as "Buyers".
+  const listsOf = async (userId: string) => (await db.query(
+    `SELECT l.id, l.name, coalesce((SELECT json_agg(conversation_id) FROM chat_list_items WHERE list_id = l.id), '[]') AS chats FROM chat_lists l WHERE l.user_id = $1 ORDER BY l.created_at`, [userId])).rows;
+  const ownList = async (listId: string, userId: string) => { if (!(await db.query('SELECT 1 FROM chat_lists WHERE id = $1 AND user_id = $2', [listId, userId])).rowCount) throw notFound(); };
+  const changed = async (req: { auth: { userId: string; sessionId: string } }) => { hub.send([req.auth.userId], { t: 'lists' }, req.auth.sessionId); return { lists: await listsOf(req.auth.userId) }; };
+  const itemParams = { type: 'object', properties: { id: uuid, chat: uuid } };
+  app.get('/api/lists', async (req) => ({ lists: await listsOf(req.auth.userId) }));
+  app.post('/api/lists', { schema: { body: { type: 'object', additionalProperties: false, properties: { name: { type: 'string', minLength: 1, maxLength: 24 } }, required: ['name'] } } }, async (req) => {
+    const name = (req.body as { name: string }).name.replace(/\s+/g, ' ').trim();
+    if (!name) throw new AppError(400, 'empty', 'Give the list a name.');
+    if ((await listsOf(req.auth.userId)).length >= 20) throw new AppError(400, 'too_many_lists', 'You can have up to 20 lists.');
+    await db.query('INSERT INTO chat_lists (user_id, name) VALUES ($1,$2) ON CONFLICT DO NOTHING', [req.auth.userId, name]);
+    return changed(req);
+  });
+  app.delete('/api/lists/:id', { schema: { params } }, async (req) => {
+    await db.query('DELETE FROM chat_lists WHERE id = $1 AND user_id = $2', [(req.params as { id: string }).id, req.auth.userId]);
+    return changed(req);
+  });
+  app.put('/api/lists/:id/chats/:chat', { schema: { params: itemParams } }, async (req) => {
+    const p = req.params as { id: string; chat: string };
+    await ownList(p.id, req.auth.userId);
+    await memberIds(db, p.chat, req.auth.userId);
+    await db.query('INSERT INTO chat_list_items (list_id, conversation_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [p.id, p.chat]);
+    return changed(req);
+  });
+  app.delete('/api/lists/:id/chats/:chat', { schema: { params: itemParams } }, async (req) => {
+    const p = req.params as { id: string; chat: string };
+    await ownList(p.id, req.auth.userId);
+    await db.query('DELETE FROM chat_list_items WHERE list_id = $1 AND conversation_id = $2', [p.id, p.chat]);
+    return changed(req);
   });
 
   app.put('/api/blocks/:id', { schema: { params } }, async (req) => {

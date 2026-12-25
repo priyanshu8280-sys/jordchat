@@ -15,6 +15,9 @@ No app is unhackable. This page says what JordChat protects today and what it do
 - **The server delivers the app.** Someone who controls the server could send altered code. Native apps will reduce this.
 - **The server hands out public keys.** A hacked server could add a false device. People can detect this by comparing safety codes. There is no automatic warning yet when a code changes.
 - **Megolm trade-off:** someone who steals one device's current chat key can read later messages until that key is replaced.
+- **Groups and channels** are not end-to-end encrypted. The server stores posts so new members can read them, and the app says so.
+- **Lists** are stored on the server by name, so they work on every device.
+- **Asking about an ID** sends a copy of the post inside the encrypted private chat.
 - **Profile photos** are not end-to-end encrypted. The server stores them, and signed-in people can see them unless blocked.
 - **Metadata:** the server knows who talks to whom, when, message sizes, IP addresses and online times.
 - **An unlocked device:** saved messages on the device are not separately encrypted until App Lock exists.
@@ -30,14 +33,14 @@ No app is unhackable. This page says what JordChat protects today and what it do
 | Replay | One-time message IDs, unique in the database and sealed inside the message | |
 | API abuse, denial of service | Size limits, request limits, limited password hashing | Protection in front of the server |
 | Database theft | Messages unreadable, passwords and tokens hashed | Encrypted backups |
-| Privilege escalation | Every chat request checks membership. Outsider tests on each route | Role tests with groups |
-| Unauthorised admin access | No admin web access exists. Owner commands need the server itself | Dashboard with MFA |
+| Privilege escalation | Every request checks membership or role on the server. Admins cannot raise anyone or change the owner. Tested per route | |
+| Unauthorised admin access | Admin role plus the password again every 30 minutes. The first owner is set in the database | MFA |
 | Message tampering | Rejected by encryption | |
 | Cross-site attacks (XSS, CSRF) | Strict content policy, escaped output, Origin check | |
 | SQL injection | Parameterised queries only | |
-| Malicious uploads | Only profile photos: redrawn on the device, JPEG only, 100 KB, size checked, served as pictures only | Encrypted attachments, separate address |
+| Malicious uploads | Pictures only: redrawn on the device, JPEG only, size checked, served as pictures only | Encrypted attachments, separate address |
 | Spam, bots | New-chat and message limits, sign-up limit per address | Proof of work, risk scores, reports |
 | Impersonation, social engineering | Verified tick, lookalike names refused, warning in unverified chats | Reports |
-| Insider misuse | Admins cannot read messages, owner commands are logged | Add-only audit log |
+| Insider misuse | Admins cannot read messages, every admin action is logged | A log the database owner cannot edit |
 
 A stranger making 100 wrong guesses in an hour can delay logins to one account for up to an hour. People already signed in are not affected.

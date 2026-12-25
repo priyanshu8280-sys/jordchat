@@ -13,7 +13,7 @@ DONE = built and tested. PARTIAL = built but incomplete or not fully tested. NOT
 | One-to-one encrypted text chat | DONE | |
 | Offline queue, no loss, no duplicates | DONE | |
 | Sent, delivered, read, typing, online, last seen | DONE | |
-| Unread counts, new messages line, pin, chat search by name, contacts | DONE | |
+| Unread counts, new messages line, chat search by name, contacts | DONE | |
 | Block and unblock | DONE | |
 | Profile photo with crop, change and remove | DONE | Seen by any signed-in person who has not been blocked |
 | Light and dark themes, phone and PC layout | DONE | |
@@ -23,10 +23,16 @@ DONE = built and tested. PARTIAL = built but incomplete or not fully tested. NOT
 | Safari, Firefox, iPhone | PARTIAL | Built for them, not tested |
 | Screen reader use | PARTIAL | Labels and keyboard tested, no screen reader run |
 | Proof-of-work sign-up, passkeys, MFA, App Lock | NOT STARTED | Phase 2 |
-| Photos, video, documents, voice notes | NOT STARTED | Phase 2 |
-| Reply, react, edit, delete, forward, star, archive, mute, report | NOT STARTED | Phase 2 |
-| Notifications when closed, wallpapers, search in messages | NOT STARTED | Phase 2 |
-| Groups, communities, roles, bans, rejoin review | NOT STARTED | Phase 3 |
-| Channels, admin dashboard, risk scoring | NOT STARTED | Phase 4 |
+| Video, documents, voice notes | NOT STARTED | Phase 2 |
+| Groups and channels: posts, photos, unread, mute, search | DONE | Only admins make them |
+| Hold menu: react, reply, copy, forward, star, select, info, pin, vote, delete | DONE | In private chats: no pin or vote |
+| DM to admin: sends the post and an automatic message | DONE | One contact per group |
+| Lists, swipe to mark read or mute | DONE | Swipe is for touch screens, hold or right click works everywhere |
+| Admin panel: group rules, people, suspend, remove and let back in, overview, log | DONE | Opens with the password for 30 minutes |
+| Photos in private chats | DONE | One per message, about 120 KB each |
+| Edit a message, archive, report | NOT STARTED | |
+| Notifications when closed, search in messages | NOT STARTED | |
+| Leader and moderator roles, invite links, join requests, ban expiry, rejoin requests | NOT STARTED | An admin lets people back in by hand today |
+| Post analytics, risk scoring, MFA for admins | NOT STARTED | Seen counts exist |
 | Backups, load test, outside security test, going live | NOT STARTED | Phase 5 |
 | Calls, native apps | NOT STARTED | After launch |

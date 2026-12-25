@@ -5,13 +5,13 @@ test('a phone and a PC chat live, with unread count, receipts and typing', async
   const [a, b] = await Promise.all([person(browser, 'asha', 'Asha Rao'), person(browser, 'kabir', 'Kabir', pc)]);
   await startChat(a, b);
   await say(a, 'Can you value my ID?');
-  await expect(b.page.locator('.row .count')).toHaveText('1');
-  await expect(b.page.locator('.row .preview')).toHaveText('Can you value my ID?');
+  await expect(b.page.locator('a.row[href^="#/chat/"] .count')).toHaveText('1');
+  await expect(b.page.locator('a.row[href^="#/chat/"] .preview')).toHaveText('Can you value my ID?');
   await expect(bubble(a, 'value my ID').getByRole('img', { name: 'Delivered' })).toBeVisible();
-  await b.page.locator('.row').click();
+  await b.page.locator('a.row[href^="#/chat/"]').click();
   await expect(b.page.locator('.new-line')).toBeVisible();
   await expect(bubble(a, 'value my ID').getByRole('img', { name: 'Read' })).toBeVisible();
-  await expect(b.page.locator('.row .count')).toHaveCount(0);
+  await expect(b.page.locator('a.row[href^="#/chat/"] .count')).toHaveCount(0);
   await b.page.getByRole('textbox', { name: 'Message' }).pressSequentially('Yes');
   await expect(a.page.locator('.who small')).toHaveText('typing');
   await b.page.keyboard.press('Enter');
@@ -21,7 +21,7 @@ test('a phone and a PC chat live, with unread count, receipts and typing', async
   await expect(bubble(a, 'Yes')).toBeVisible();
   await expect(bubble(a, 'value my ID')).toBeVisible();
   await a.page.getByRole('button', { name: 'Back to chats' }).click();
-  await expect(a.page.locator('.row .preview')).toHaveText('Yes');
+  await expect(a.page.locator('a.row[href^="#/chat/"] .preview')).toHaveText('Yes');
   expect([...a.errors, ...b.errors]).toEqual([]);
 });
 
@@ -39,7 +39,7 @@ test('messages written offline survive a reload and arrive once, in order', asyn
   await expect(bubble(a, 'offline two')).toBeVisible();
   await a.context.setOffline(false);
   await expect(bubble(a, 'offline two').getByRole('img', { name: 'Delivered' })).toBeVisible({ timeout: 20_000 });
-  await b.page.locator('.row').click();
+  await b.page.locator('a.row[href^="#/chat/"]').click();
   await expect(b.page.locator('.bubble')).toHaveCount(3);
   expect((await b.page.locator('.bubble').allTextContents()).map((t) => t.replace(/\d+:.*/, '').trim())).toEqual(['before', 'offline one', 'offline two']);
 });
@@ -55,7 +55,7 @@ test('a lost server reply does not duplicate the message', async ({ browser }) =
   });
   await say(a, 'only once');
   await expect(bubble(a, 'only once').getByRole('img', { name: 'Delivered' })).toBeVisible({ timeout: 20_000 });
-  await b.page.locator('.row').click();
+  await b.page.locator('a.row[href^="#/chat/"]').click();
   await expect(b.page.locator('.bubble')).toHaveCount(1);
 });
 
@@ -71,7 +71,7 @@ test('a message waits for someone who is logged out, then arrives', async ({ bro
   await say(a, 'are you there');
   await expect(a.page.getByText('Will be sent when Wait B next logs in')).toBeVisible();
   const again = await login(browser, b.username);
-  await expect(again.page.locator('.row .preview')).toHaveText('are you there', { timeout: 15_000 });
+  await expect(again.page.locator('a.row[href^="#/chat/"] .preview')).toHaveText('are you there', { timeout: 15_000 });
 });
 
 test('a second device joins, sees new messages and can be logged out remotely', async ({ browser }) => {
@@ -81,13 +81,13 @@ test('a second device joins, sees new messages and can be logged out remotely', 
   await expect(bubble(a, 'old message').getByRole('img', { name: 'Delivered' })).toBeVisible();
   const second = await login(browser, a.username);
   await expect(a.page.locator('.notice')).toContainText('Someone just logged in');
-  await expect(second.page.locator('.row')).toContainText('Earlier messages are on your other device');
-  await b.page.locator('.row').click();
+  await expect(second.page.locator('a.row[href^="#/chat/"]')).toContainText('Earlier messages are on your other device');
+  await b.page.locator('a.row[href^="#/chat/"]').click();
   await say(b, 'hello both');
-  await expect(second.page.locator('.row .preview')).toHaveText('hello both');
+  await expect(second.page.locator('a.row[href^="#/chat/"] .preview')).toHaveText('hello both');
   await expect(bubble(a, 'hello both')).toBeVisible();
   await say(a, 'from my phone');
-  await expect(second.page.locator('.row .preview')).toHaveText('from my phone');
+  await expect(second.page.locator('a.row[href^="#/chat/"] .preview')).toHaveText('from my phone');
   await a.page.getByRole('button', { name: 'Back to chats' }).click();
   await a.page.getByRole('link', { name: 'Settings' }).click();
   await a.page.getByRole('button', { name: 'Devices' }).click();
@@ -100,7 +100,7 @@ test('safety codes match, and blocking works', async ({ browser }) => {
   const [a, b] = await Promise.all([person(browser, 'safea', 'Safe A'), person(browser, 'safeb', 'Safe B')]);
   await startChat(a, b);
   await say(a, 'hi');
-  await b.page.locator('.row').click();
+  await b.page.locator('a.row[href^="#/chat/"]').click();
   const code = async (p, name) => { await p.page.getByRole('button', { name: 'Details for ' + name }).click(); return p.page.locator('.safety').textContent(); };
   expect(await code(a, 'Safe B')).toBe(await code(b, 'Safe A'));
   await a.page.getByRole('button', { name: 'Close' }).click();
@@ -127,7 +127,7 @@ test('password recovery and wrong passwords', async ({ browser }) => {
   await page.getByLabel('Recovery code').fill(a.codes[0]);
   await page.getByLabel('New password').fill('green sofa planet');
   await page.getByRole('button', { name: 'Set new password' }).click();
-  await expect(page.getByRole('heading', { name: 'No chats yet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No private chats yet' })).toBeVisible();
   await expect(a.page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
 });
 
@@ -139,16 +139,15 @@ test('only one tab runs at a time', async ({ browser }) => {
   await expect(a.page.getByText('open in another tab')).toBeVisible();
   await a.page.getByRole('button', { name: 'Use it here' }).click();
   await expect(two.getByText('open in another tab')).toBeVisible();
-  await expect(a.page.getByRole('heading', { name: 'No chats yet' })).toBeVisible();
+  await expect(a.page.getByRole('heading', { name: 'No private chats yet' })).toBeVisible();
 });
 
 test('keyboard only: log in, open a chat, send', async ({ browser }) => {
   const [a, b] = await Promise.all([person(browser, 'keya', 'Key A', pc), person(browser, 'keyb', 'Key B', pc)]);
   await startChat(a, b);
   await say(a, 'use the keyboard');
-  await expect(b.page.locator('.row')).toBeVisible();
-  await b.page.locator('.filters button').first().focus();
-  for (let i = 0; i < 3; i++) await b.page.keyboard.press('Tab');
+  await expect(b.page.locator('a.row[href^="#/chat/"]')).toBeVisible();
+  await b.page.locator('a.row[href^="#/chat/"]').focus();
   await b.page.keyboard.press('Enter');
   await expect(b.page.getByRole('textbox', { name: 'Message' })).toBeFocused();
   await b.page.keyboard.type('done');

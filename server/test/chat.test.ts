@@ -54,7 +54,7 @@ test('an outsider can do nothing with a chat, even with its ID', async () => {
   await fails(x.api('GET', path), 'not_found');
   await fails(x.api('GET', path + '/messages'), 'not_found');
   await fails(x.api('POST', path + '/receipts', { read: 1 }), 'not_found');
-  await fails(x.api('PUT', path + '/pin', { pinned: true }), 'not_found');
+  await fails(x.api('PUT', path + '/mute', { muted: true }), 'not_found');
   await fails(x.api('POST', path + '/messages', { clientId: randomUUID(), devices: [], ciphertext: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'x', session_id: 'y' } }), 'not_found');
   await a.live();
   x.socket!.send(JSON.stringify({ t: 'typing', conversationId: c.id }));
