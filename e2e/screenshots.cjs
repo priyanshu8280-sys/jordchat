@@ -16,7 +16,7 @@ const env = { ...process.env, PORT: String(port), ORIGIN: base, LIMIT_SCALE: '10
   try {
     const welcome = await (await browser.newContext(phone)).newPage();
     await welcome.goto('/');
-    await welcome.getByRole('button', { name: 'Create an account' }).click();
+    await welcome.getByRole('button', { name: 'Create account' }).click();
     await welcome.waitForTimeout(400);
     await welcome.screenshot({ path: out + '01-register.png' });
     const [me, boss, asha, rohan] = await Promise.all([person(browser, 'sam', 'Sam'), person(browser, 'shiv', 'Shiv', pc), person(browser, 'asha', 'Asha Rao'), person(browser, 'rohan', 'Rohan K')]);

@@ -1,8 +1,8 @@
-import '@fontsource-variable/roboto/wght.css';
+import '@fontsource-variable/figtree/wght.css';
 import './styles.css';
 import { createEffect, createMemo, createSignal, Match, Show, Switch } from 'solid-js';
 import { render } from 'solid-js/web';
-import { ChatList } from './chat-list.tsx';
+import { ChatList, Contacts } from './chat-list.tsx';
 import { ChatView } from './chat-view.tsx';
 import { openChat, start, state } from './engine.ts';
 import { Settings } from './settings.tsx';
@@ -14,13 +14,11 @@ addEventListener('hashchange', () => setRoute(location.hash.slice(1)));
 
 function App() {
   const chatId = createMemo(() => /^\/chat\/([0-9a-f-]{36})$/.exec(route())?.[1] ?? null);
-  const settings = () => route() === '/settings';
+  const tab = createMemo(() => (route() === '/settings' ? 2 : route() === '/contacts' ? 1 : 0));
   createEffect(() => { if (state.phase === 'ready') openChat(chatId() && state.chats[chatId()!] ? chatId() : null); });
   const unread = createMemo(() => Object.values(state.chats).filter((c) => c.unread).length);
   createEffect(() => { document.title = unread() ? `(${unread()}) JordChat` : 'JordChat'; });
-  let cameFromList = false;
-  createEffect(() => { if (!chatId()) cameFromList = true; });
-  const back = () => (cameFromList ? history.back() : location.replace('#/'));
+  const back = () => location.replace('#/'); // so the phone's own back button does not reopen the chat
   return (
     <>
       <Switch>
@@ -30,13 +28,16 @@ function App() {
         <Match when={state.phase === 'ready'}>
           <main class="app" classList={{ 'in-chat': !!state.openId }}>
             <nav class="tabs" aria-label="Main">
-              <a href="#/" aria-current={settings() ? undefined : 'page'}><Icon name="chat" />Chats</a>
-              <a href="#/settings" aria-current={settings() ? 'page' : undefined}><Icon name="gear" />Settings</a>
+              <i class={'tab-glow at-' + tab()} />
+              <a href="#/" aria-current={tab() === 0 ? 'page' : undefined}><Icon name="chat" />Chats</a>
+              <a href="#/contacts" aria-current={tab() === 1 ? 'page' : undefined}><Icon name="people" />Contacts</a>
+              <a href="#/settings" aria-current={tab() === 2 ? 'page' : undefined}><Icon name="gear" />Settings</a>
             </nav>
             <div class="side">
               {/* The list stays in the page, so its scroll position is never lost. */}
-              <div class="side-view" hidden={settings()}><ChatList current={state.openId} /></div>
-              <Show when={settings()}><div class="side-view"><Settings /></div></Show>
+              <div class="side-view" hidden={tab() !== 0}><ChatList current={state.openId} /></div>
+              <Show when={tab() === 1}><div class="side-view"><Contacts /></div></Show>
+              <Show when={tab() === 2}><div class="side-view"><Settings /></div></Show>
             </div>
             <Show when={state.openId ? state.chats[state.openId] : undefined} fallback={<section class="no-chat"><Logo /><p>Choose a chat to start reading.</p></section>}>
               {(chat) => <ChatView chat={chat()} onBack={back} />}

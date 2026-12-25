@@ -7,7 +7,7 @@ export { theme };
 function paint() {
   const dark = theme() === 'dark' || (theme() === 'system' && system.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = dark ? '#11121c' : '#ffffff';
+  document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = dark ? '#0a0a0c' : '#fbfbfd';
 }
 export function applyTheme(value: Theme) { localStorage.setItem('theme', value); setTheme(value); paint(); }
 system.addEventListener('change', paint);

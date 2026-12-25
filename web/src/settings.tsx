@@ -3,33 +3,38 @@ import { api } from './api.ts';
 import { explain, logOut, notify, setMe, state, updateMe } from './engine.ts';
 import { longTime } from './format.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
-import { Avatar, Dialog, Field, Form, Icon, RecoveryCodes, Verified, type IconName } from './ui.tsx';
+import { Avatar, Dialog, Field, Form, Icon, Logo, Name, RecoveryCodes, Verified, type IconName } from './ui.tsx';
 
 type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout';
 export function Settings() {
   const [panel, setPanel] = createSignal<Panel | null>(null);
   const close = () => setPanel(null);
   const Line = (p: { icon: IconName; to: Panel; children: JSX.Element; note?: string; danger?: boolean }) => (
-    <button type="button" class="line" classList={{ danger: p.danger }} onClick={() => setPanel(p.to)}><Icon name={p.icon} /><span>{p.children}<Show when={p.note}><small>{p.note}</small></Show></span></button>
+    <button type="button" class="line" classList={{ danger: p.danger }} onClick={() => setPanel(p.to)}><Icon name={p.icon} /><span>{p.children}<Show when={p.note}><small>{p.note}</small></Show></span><Icon name="next" /></button>
   );
   const presence = async (on: boolean) => { try { await updateMe({ showPresence: on }); } catch (e) { notify(explain(e)); } };
   return (
     <section class="list-pane" aria-label="Settings">
-      <header class="bar"><h1>Settings</h1></header>
+      <header class="bar"><Logo /><Name /></header>
       <Show when={state.me}>{(me) => (
         <div class="rows settings">
-          <button type="button" class="row" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} />
-            <span class="row-main"><span class="row-line"><b>{me().displayName}</b><Show when={me().verified}><Verified /></Show></span><span class="row-line dim">@{me().username}</span></span></button>
+          <div class="profile">
+            <button type="button" class="edit" aria-label="Edit your profile" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} /><i><Icon name="pencil" /></i></button>
+            <h1>{me().displayName}<Show when={me().verified}><Verified /></Show></h1><p class="dim">@{me().username}</p><Show when={me().bio}><p>{me().bio}</p></Show>
+          </div>
           <h2 class="group">Appearance and privacy</h2>
-          <Line icon="sun" to="theme" note={{ system: 'Same as this device', light: 'Light', dark: 'Dark' }[theme()]}>Theme</Line>
-          <label class="line"><Icon name="eye" /><span>Show when I am online<small>Includes last seen</small></span><input type="checkbox" role="switch" checked={me().showPresence} onChange={(e) => presence(e.currentTarget.checked)} /></label>
+          <div class="card">
+            <Line icon="sun" to="theme" note={{ system: 'Same as this device', light: 'Light', dark: 'Dark' }[theme()]}>Theme</Line>
+            <label class="line"><Icon name="eye" /><span>Show when I am online<small>Includes last seen</small></span><input type="checkbox" role="switch" checked={me().showPresence} onChange={(e) => presence(e.currentTarget.checked)} /></label>
+          </div>
           <h2 class="group">Security</h2>
-          <Line icon="device" to="devices" note="See and log out your devices">Devices</Line>
-          <Line icon="lock" to="password">Change password</Line>
-          <Line icon="key" to="codes" note={`${me().recoveryCodesLeft} of 10 left`}>Recovery codes</Line>
-          <Line icon="list" to="activity" note="Logins and changes">Account activity</Line>
-          <h2 class="group">Account</h2>
-          <Line icon="out" to="logout" danger>Log out</Line>
+          <div class="card">
+            <Line icon="device" to="devices" note="See and log out your devices">Devices</Line>
+            <Line icon="lock" to="password">Change password</Line>
+            <Line icon="key" to="codes" note={`${me().recoveryCodesLeft} of 10 left`}>Recovery codes</Line>
+            <Line icon="list" to="activity" note="Logins and changes">Account activity</Line>
+          </div>
+          <div class="card"><Line icon="out" to="logout" danger>Log out</Line></div>
         </div>
       )}</Show>
       <Switch>

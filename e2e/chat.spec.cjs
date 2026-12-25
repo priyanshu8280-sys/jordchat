@@ -65,7 +65,7 @@ test('a message waits for someone who is logged out, then arrives', async ({ bro
   await b.page.getByRole('button', { name: 'Log out', exact: true }).click();
   await expect(b.page.getByText('erased from this device')).toBeVisible();
   await b.page.getByRole('dialog').getByRole('button', { name: 'Log out' }).click();
-  await expect(b.page.getByRole('heading', { name: 'Log in to JordChat' })).toBeVisible();
+  await expect(b.page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
   expect(await b.page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
   await startChat(a, b);
   await say(a, 'are you there');
@@ -92,7 +92,7 @@ test('a second device joins, sees new messages and can be logged out remotely', 
   await a.page.getByRole('link', { name: 'Settings' }).click();
   await a.page.getByRole('button', { name: 'Devices' }).click();
   await a.page.getByRole('dialog').getByRole('button', { name: 'Log out', exact: true }).click();
-  await expect(second.page.getByRole('heading', { name: 'Log in to JordChat' })).toBeVisible();
+  await expect(second.page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
   expect(await second.page.evaluate(async () => (await indexedDB.databases()).length)).toBe(0);
 });
 
@@ -120,7 +120,7 @@ test('password recovery and wrong passwords', async ({ browser }) => {
   await page.goto('/');
   await page.getByLabel('Username').fill(a.username);
   await page.getByLabel('Password').fill('not my password');
-  await page.getByRole('button', { name: 'Log in', exact: true }).click();
+  await page.locator('form').getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('alert')).toHaveText('Wrong username or password.');
   await page.getByRole('button', { name: 'Forgot your password?' }).click();
   await page.getByLabel('Username').fill(a.username);
@@ -128,14 +128,14 @@ test('password recovery and wrong passwords', async ({ browser }) => {
   await page.getByLabel('New password').fill('green sofa planet');
   await page.getByRole('button', { name: 'Set new password' }).click();
   await expect(page.getByRole('heading', { name: 'No chats yet' })).toBeVisible();
-  await expect(a.page.getByRole('heading', { name: 'Log in to JordChat' })).toBeVisible();
+  await expect(a.page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
 });
 
 test('only one tab runs at a time', async ({ browser }) => {
   const a = await person(browser, 'tabs', 'Tabs');
   const two = await a.context.newPage();
   await two.goto('/');
-  await expect(two.getByRole('heading', { name: 'JordChat', exact: true })).toBeVisible();
+  await expect(two.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
   await expect(a.page.getByText('open in another tab')).toBeVisible();
   await a.page.getByRole('button', { name: 'Use it here' }).click();
   await expect(two.getByText('open in another tab')).toBeVisible();
@@ -147,8 +147,8 @@ test('keyboard only: log in, open a chat, send', async ({ browser }) => {
   await startChat(a, b);
   await say(a, 'use the keyboard');
   await expect(b.page.locator('.row')).toBeVisible();
-  await b.page.locator('.chips button').first().focus();
-  for (let i = 0; i < 2; i++) await b.page.keyboard.press('Tab');
+  await b.page.locator('.filters button').first().focus();
+  for (let i = 0; i < 3; i++) await b.page.keyboard.press('Tab');
   await b.page.keyboard.press('Enter');
   await expect(b.page.getByRole('textbox', { name: 'Message' })).toBeFocused();
   await b.page.keyboard.type('done');

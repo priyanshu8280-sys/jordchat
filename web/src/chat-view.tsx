@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, Suspense } from 'solid-js';
-import { block, discardMessage, explain, loadOlder, notify, pin, retryMessage, safetyCode, send, setAtBottom, state, typing } from './engine.ts';
+import { block, discardMessage, explain, fresh, loadOlder, notify, pin, retryMessage, safetyCode, send, setAtBottom, state, typing } from './engine.ts';
 import { clockTime, dayKey, dayName, longTime } from './format.ts';
 import { PENDING, type Chat, type Message } from './store.ts';
 import { Ticks } from './ticks.tsx';
@@ -18,7 +18,7 @@ export function ChatView(p: { chat: Chat; onBack: () => void }) {
       <header class="bar">
         <IconButton icon="back" label="Back to chats" class="icon-button back" onClick={p.onBack} />
         <button type="button" class="who" onClick={() => setInfo(true)} aria-label={`Details for ${peer().displayName}`}>
-          <Avatar id={peer().id} name={peer().displayName} />
+          <Avatar id={peer().id} name={peer().displayName} online={peer().online} />
           <span><span class="row-line"><b>{peer().displayName}</b><Show when={peer().verified}><Verified /></Show></span><small classList={{ typing: !!state.typing[p.chat.id] }}>{status()}</small></span>
         </button>
       </header>
@@ -103,7 +103,7 @@ function Messages(p: { chat: Chat }) {
               return (
                 <>
                   <Show when={state.newFrom !== null && !mine && m.seq === state.newFrom}><p class="new-line"><span>New messages</span></p></Show>
-                  <Bubble m={m} mine={mine} first={first()} chat={p.chat} />
+                  <Bubble m={m} mine={mine} first={first()} last={list()[i() + 1]?.senderId !== m.senderId} chat={p.chat} />
                 </>
               );
             }}</For>
@@ -119,11 +119,12 @@ function Messages(p: { chat: Chat }) {
 }
 
 const link = /(https?:\/\/[^\s<>"']+[^\s<>"'.,!?;:)\]])/g;
-function Bubble(p: { m: Message; mine: boolean; first: boolean; chat: Chat }) {
+function Bubble(p: { m: Message; mine: boolean; first: boolean; last: boolean; chat: Chat }) {
   const text = () => p.m.text ?? '';
+  const isNew = fresh.delete(p.m.key);
   const onlyEmoji = () => /^(\p{Extended_Pictographic}|\p{Emoji_Component}){1,8}$/u.test(text()) && !/\d/.test(text());
   return (
-    <div class="message" classList={{ mine: p.mine, first: p.first }}>
+    <div class="message" classList={{ mine: p.mine, first: p.first, last: p.last, fresh: isNew }}>
       <div class="bubble" classList={{ big: onlyEmoji(), locked: p.m.text === null, unsent: p.m.seq >= PENDING }}>
         <Show when={p.m.text !== null} fallback="This message could not be opened on this device.">
           <For each={text().split(link)}>{(part, i) => (i() % 2 ? <a href={part} target="_blank" rel="noopener noreferrer nofollow">{part}</a> : part)}</For>
@@ -161,10 +162,10 @@ function Composer(p: { chatId: string }) {
     <footer class="composer">
       <div class="composer-line">
         <div class="composer-box">
-          <IconButton icon="smile" label="Emoji" aria-expanded={emoji()} onClick={() => { setEmoji(!emoji()); if (emoji()) input.blur(); }} />
           <textarea ref={input} rows="1" maxlength="5000" placeholder="Message" aria-label="Message" value={text()}
             onInput={(e) => { change(e.currentTarget.value); typing(); }} onFocus={() => touch.matches && setEmoji(false)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch.matches) { e.preventDefault(); submit(); } if (e.key === 'Escape') setEmoji(false); }} />
+          <IconButton icon="smile" label="Emoji" aria-expanded={emoji()} onClick={() => { setEmoji(!emoji()); if (emoji()) input.blur(); }} />
         </div>
         <button type="button" class="send" aria-label="Send" disabled={!text().trim()} onPointerDown={(e) => e.preventDefault()} onClick={submit}><Icon name="send" /></button>
       </div>

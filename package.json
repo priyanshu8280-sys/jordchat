@@ -23,7 +23,7 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@fontsource-variable/roboto": "^5.3.1",
+    "@fontsource-variable/figtree": "^5.3.1",
     "@matrix-org/matrix-sdk-crypto-wasm": "^19.3.1",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",

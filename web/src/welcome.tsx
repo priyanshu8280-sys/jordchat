@@ -1,22 +1,32 @@
-import { createSignal, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, Match, Show, Switch } from 'solid-js';
 import { api } from './api.ts';
 import { set, signedIn, state } from './engine.ts';
-import { Field, Form, Logo, RecoveryCodes } from './ui.tsx';
+import { Scene } from './scene.tsx';
+import { Field, Form, Logo, Name, RecoveryCodes, Tabs } from './ui.tsx';
+
+type Mode = 'login' | 'register' | 'recover';
+const [typedName, setTypedName] = createSignal('');
+const [locked, setLocked] = createSignal(false);
 
 export function Welcome() {
-  const [mode, setMode] = createSignal<'login' | 'register' | 'recover'>('login');
+  const [mode, setMode] = createSignal<Mode>('login');
+  const change = (to: Mode) => { setMode(to); setTypedName(''); setLocked(false); };
   return (
     <main class="welcome">
-      <section class="welcome-card">
-        <Logo />
-        <Show when={state.phase !== 'codes'} fallback={<><h1>Save your recovery codes</h1><RecoveryCodes codes={state.codes} username={state.me!.username} onDone={() => set({ codes: [], phase: 'ready' })} /></>}>
-          <Switch>
-            <Match when={mode() === 'login'}><Login /><p class="switch">New here? <button type="button" onClick={() => setMode('register')}>Create an account</button></p><p class="switch"><button type="button" onClick={() => setMode('recover')}>Forgot your password?</button></p></Match>
-            <Match when={mode() === 'register'}><Register /><p class="switch">Already have an account? <button type="button" onClick={() => setMode('login')}>Log in</button></p></Match>
-            <Match when={mode() === 'recover'}><Recover /><p class="switch"><button type="button" onClick={() => setMode('login')}>Back to log in</button></p></Match>
-          </Switch>
-        </Show>
-      </section>
+      <Scene name={typedName()} locked={locked() || state.phase === 'codes'} />
+      <div class="welcome-side">
+        <section class="welcome-card">
+          <div class="brand"><Logo /><Name /></div>
+          <Show when={state.phase !== 'codes'} fallback={<div class="step"><h1>Save your recovery codes</h1><RecoveryCodes codes={state.codes} username={state.me!.username} onDone={() => set({ codes: [], phase: 'ready' })} /></div>}>
+            <Show when={mode() !== 'recover'}><Tabs label="Log in or create an account" value={mode() as 'login' | 'register'} options={[['login', 'Log in'], ['register', 'Create account']]} onChange={change} /></Show>
+            <Switch>
+              <Match when={mode() === 'login'}><div class="step"><Login /><p class="switch"><button type="button" onClick={() => change('recover')}>Forgot your password?</button></p></div></Match>
+              <Match when={mode() === 'register'}><div class="step"><Register /></div></Match>
+              <Match when={mode() === 'recover'}><div class="step"><Recover /><p class="switch"><button type="button" onClick={() => change('login')}>Back to log in</button></p></div></Match>
+            </Switch>
+          </Show>
+        </section>
+      </div>
     </main>
   );
 }
@@ -25,10 +35,10 @@ function Login() {
   const [name, setName] = createSignal(''), [password, setPassword] = createSignal('');
   return (
     <>
-      <h1>Log in to JordChat</h1>
+      <h1>Welcome back</h1>
       <Form action="Log in" onSubmit={async () => { const r = await api('POST', '/api/auth/login', { username: name().trim(), password: password() }); await signedIn(r.me, r.session); }}>
         <Field label="Username" name="username" autocomplete="username" autocapitalize="none" spellcheck={false} required maxlength={40} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <Field label="Password" name="password" type="password" autocomplete="current-password" required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
+        <Field label="Password" name="password" type="password" autocomplete="current-password" required value={password()} onInput={(e) => { setPassword(e.currentTarget.value); setLocked(e.currentTarget.value.length > 0); }} />
       </Form>
     </>
   );
@@ -57,8 +67,10 @@ function Register() {
         await signedIn(r.me, r.session, r.recoveryCodes);
       }}>
         <Field label="Username" name="username" autocomplete="username" autocapitalize="none" spellcheck={false} required maxlength={20} value={name()} onInput={(e) => typed(e.currentTarget.value)} hint={check()?.ok ? check()!.text : undefined} good={check()?.ok} error={check()?.ok === false ? check()!.text : undefined} />
-        <Field label="Your name" name="name" autocomplete="name" required maxlength={40} value={display()} onInput={(e) => setDisplay(e.currentTarget.value)} hint="People see this in chats." />
-        <Field label="Password" name="password" type="password" autocomplete="new-password" required minlength={10} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} hint="At least 10 characters. Three random words work well." />
+        <Field label="Your name" name="name" autocomplete="name" required maxlength={40} value={display()} onInput={(e) => { setDisplay(e.currentTarget.value); setTypedName(e.currentTarget.value); }} hint="People see this in chats." />
+        <Field label="Password" name="password" type="password" autocomplete="new-password" required minlength={10} value={password()} onInput={(e) => { setPassword(e.currentTarget.value); setLocked(e.currentTarget.value.length >= 10); }}
+          hint={password().length >= 10 ? 'Long enough' : password() ? `${10 - password().length} more to go. Three random words work well.` : 'At least 10 characters. Three random words work well.'} good={password().length >= 10} />
+        <i class="meter"><i ref={(el) => createEffect(() => { el.style.transform = `scaleX(${Math.min(1, password().length / 10)})`; })} classList={{ full: password().length >= 10 }} /></i>
       </Form>
     </>
   );

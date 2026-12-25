@@ -4,47 +4,40 @@ import { explain, startChat, state, time } from './engine.ts';
 import { shortTime } from './format.ts';
 import type { Chat, Peer } from './store.ts';
 import { Ticks } from './ticks.tsx';
-import { Avatar, Dialog, Icon, IconButton, Logo, Verified } from './ui.tsx';
+import { Avatar, Icon, IconButton, Logo, Name, Tabs, Verified } from './ui.tsx';
 
 export const go = (path: string) => { location.hash = path; };
 
+const SearchBox = (p: { label: string; value: string; onInput: (value: string) => void }) => (
+  <label class="find"><Icon name="search" /><input type="search" placeholder={p.label} aria-label={p.label} autocapitalize="none" spellcheck={false} value={p.value}
+    onInput={(e) => p.onInput(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Escape') p.onInput(''); }} /></label>
+);
+
 export function ChatList(p: { current: string | null }) {
-  const [filter, setFilter] = createSignal<'all' | 'unread'>('all');
-  const [query, setQuery] = createSignal<string | null>(null);
-  const [adding, setAdding] = createSignal(false);
+  const [filter, setFilter] = createSignal<'all' | 'unread' | 'pinned'>('all');
+  const [query, setQuery] = createSignal('');
   const all = createMemo(() => Object.values(state.chats).sort((a, b) => Number(b.pinned) - Number(a.pinned) || time(b) - time(a)));
   const unread = createMemo(() => all().filter((c) => c.unread > 0).length);
   const shown = createMemo(() => {
-    const q = query()?.trim().toLowerCase().replace(/^@/, '');
-    return all().filter((c) => (filter() === 'all' || c.unread > 0) && (!q || c.peer.displayName.toLowerCase().includes(q) || c.peer.username.includes(q)));
+    const q = query().trim().toLowerCase().replace(/^@/, '');
+    return all().filter((c) => (filter() === 'all' || (filter() === 'unread' ? c.unread > 0 : c.pinned)) && (!q || c.peer.displayName.toLowerCase().includes(q) || c.peer.username.includes(q)));
   });
   return (
     <section class="list-pane" aria-label="Chats">
-      <header class="bar">
-        <Show when={query() !== null} fallback={<><Logo /><h1>JordChat</h1><IconButton icon="search" label="Search chats" onClick={() => setQuery('')} /></>}>
-          <IconButton icon="back" label="Close search" onClick={() => setQuery(null)} />
-          <input class="search" type="search" placeholder="Search chats" aria-label="Search chats" value={query()!} ref={(el) => setTimeout(() => el.focus())}
-            onInput={(e) => setQuery(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Escape' && setQuery(null)} />
-        </Show>
-      </header>
-      <div class="chips" role="group" aria-label="Filter chats">
-        <button type="button" aria-pressed={filter() === 'all'} onClick={() => setFilter('all')}>All</button>
-        <button type="button" aria-pressed={filter() === 'unread'} onClick={() => setFilter('unread')}>Unread <Show when={unread()}>{unread()}</Show></button>
-      </div>
+      <header class="bar"><Logo /><Name /><IconButton icon="pencil" label="New chat" onClick={() => go('/contacts')} /></header>
+      <h1 class="title">Chats</h1>
+      <SearchBox label="Search conversations" value={query()} onInput={setQuery} />
+      <Tabs class="filters" label="Filter chats" value={filter()} onChange={setFilter} options={[['all', 'All'], ['unread', <>Unread <Show when={unread()}><em>{unread()}</em></Show></>], ['pinned', 'Pinned']]} />
       <Show when={state.link === 'offline'}><p class="offline" role="status">Waiting for connection. New messages will be sent when you are back.</p></Show>
       <div class="rows">
-        <Show when={shown().length} fallback={<Empty filtered={query() !== null || filter() === 'unread'} onAdd={() => setAdding(true)} />}>
-          <For each={shown()}>{(c, i) => (
-            <>
-              <Show when={c.pinned && i() === 0}><h2 class="group"><Icon name="pin" />Pinned</h2></Show>
-              <Show when={!c.pinned && i() > 0 && shown()[i() - 1]!.pinned}><h2 class="group">All chats</h2></Show>
-              <Row chat={c} selected={p.current === c.id} />
-            </>
-          )}</For>
-        </Show>
+        <For each={shown()} fallback={<Empty filtered={query() !== '' || filter() !== 'all'} onAdd={() => go('/contacts')} />}>{(c, i) => (
+          <>
+            <Show when={c.pinned && i() === 0}><h2 class="group"><Icon name="pin" />Pinned</h2></Show>
+            <Show when={!c.pinned && i() > 0 && shown()[i() - 1]!.pinned}><h2 class="group">All chats</h2></Show>
+            <Row chat={c} selected={p.current === c.id} />
+          </>
+        )}</For>
       </div>
-      <button type="button" class="fab" aria-label="New chat" title="New chat" onClick={() => setAdding(true)}><Icon name="pencil" /></button>
-      <Show when={adding()}><NewChat onClose={() => setAdding(false)} /></Show>
     </section>
   );
 }
@@ -81,34 +74,45 @@ const Empty = (p: { filtered: boolean; onAdd: () => void }) => (
 );
 
 type Found = Pick<Peer, 'id' | 'username' | 'displayName' | 'verified'>;
-function NewChat(p: { onClose: () => void }) {
-  const [found, setFound] = createSignal<Found[] | null>(null);
-  const [note, setNote] = createSignal('Type at least 3 letters of a username.');
+/** People you already talk to, and anyone else by username. */
+export function Contacts() {
+  const [query, setQuery] = createSignal('');
+  const [found, setFound] = createSignal<Found[]>([]);
+  const [note, setNote] = createSignal('');
+  const clean = () => query().trim().toLowerCase().replace(/^@/, '');
+  const known = createMemo(() => Object.values(state.chats).map((c) => c.peer)
+    .filter((u) => u.displayName.toLowerCase().includes(clean()) || u.username.includes(clean())).sort((a, b) => a.displayName.localeCompare(b.displayName)));
+  const others = () => found().filter((u) => !known().some((k) => k.id === u.id));
   let timer = 0;
-  let latest = '';
   const search = (value: string) => {
-    latest = value.trim();
-    clearTimeout(timer);
-    if (latest.replace(/^@/, '').length < 3) { setFound(null); return setNote('Type at least 3 letters of a username.'); }
+    setQuery(value); setFound([]); clearTimeout(timer);
+    const asked = clean();
+    if (asked.length < 3) return void setNote(asked ? 'Type at least 3 letters to find new people.' : '');
+    setNote('Looking');
     timer = window.setTimeout(async () => {
-      const asked = latest;
       try {
         const { users } = await api('GET', '/api/users/search?q=' + encodeURIComponent(asked.slice(0, 20)));
-        if (asked !== latest) return;
+        if (asked !== clean()) return;
         setFound(users);
-        setNote(users.length ? '' : 'Nobody has that username.');
+        setNote(others().length ? '' : 'Nobody else has that username.');
       } catch (e) { setNote(explain(e)); }
     }, 250);
   };
-  const open = async (u: Found) => { try { const id = await startChat(u); p.onClose(); go('/chat/' + id); } catch (e) { setFound(null); setNote(explain(e)); } };
+  const open = async (u: Found) => { try { go('/chat/' + (await startChat(u))); } catch (e) { setNote(explain(e)); } };
+  const Person = (p: { user: Found & { online?: boolean } }) => (
+    <button type="button" class="row" onClick={() => open(p.user)}><Avatar id={p.user.id} name={p.user.displayName} online={p.user.online} />
+      <span class="row-main"><span class="row-line"><b>{p.user.displayName}</b><Show when={p.user.verified}><Verified /></Show></span><span class="row-line dim">@{p.user.username}</span></span></button>
+  );
   return (
-    <Dialog title="New chat" onClose={p.onClose}>
-      <input class="search" type="search" placeholder="Username" aria-label="Username" autocapitalize="none" spellcheck={false} autofocus onInput={(e) => search(e.currentTarget.value)} />
-      <p class="dim" role="status">{note()}</p>
-      <For each={found()}>{(u) => (
-        <button type="button" class="row" onClick={() => open(u)}><Avatar id={u.id} name={u.displayName} />
-          <span class="row-main"><span class="row-line"><b>{u.displayName}</b><Show when={u.verified}><Verified /></Show></span><span class="row-line dim">@{u.username}</span></span></button>
-      )}</For>
-    </Dialog>
+    <section class="list-pane" aria-label="Contacts">
+      <header class="bar"><Logo /><Name /></header>
+      <h1 class="title">Contacts</h1>
+      <SearchBox label="Find people by username" value={query()} onInput={search} />
+      <div class="rows">
+        <Show when={known().length}><h2 class="group">Your people</h2><For each={known()}>{(u) => <Person user={u} />}</For></Show>
+        <Show when={others().length}><h2 class="group">On JordChat</h2><For each={others()}>{(u) => <Person user={u} />}</For></Show>
+        <p class="hint" role="status">{note() || (known().length || others().length ? '' : 'People you chat with appear here. Type a username above to find someone new. Real admins have a blue tick.')}</p>
+      </div>
+    </section>
   );
 }

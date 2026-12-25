@@ -13,17 +13,17 @@ async function person(browser, name, display, options = phone) {
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET|WebSocket/.test(m.text()) && errors.push(m.text()));
   const username = unique(name);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Create an account' }).click();
+  await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByLabel('Username').fill(username);
   await expect(page.getByText(`@${username} is available`)).toBeVisible();
   await page.getByLabel('Your name').fill(display);
   await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Create account' }).click();
+  await page.locator('form').getByRole('button', { name: 'Create account' }).click();
   await expect(page.locator('.codes li')).toHaveCount(10);
   const codes = await page.locator('.codes li').allTextContents();
   await page.getByLabel('I saved these codes').check();
   await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByRole('heading', { name: 'JordChat' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
   return { page, context, username, display, codes, errors };
 }
 async function login(browser, username, options = pc) {
@@ -32,14 +32,14 @@ async function login(browser, username, options = pc) {
   await page.goto('/');
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Log in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'JordChat' })).toBeVisible();
+  await page.locator('form').getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
   return { page, context, username };
 }
 async function startChat(a, b) {
-  await a.page.getByRole('button', { name: 'New chat' }).click();
-  await a.page.getByRole('searchbox', { name: 'Username' }).fill(b.username);
-  await a.page.getByRole('dialog').getByRole('button', { name: b.display }).click();
+  await a.page.evaluate(() => { location.hash = '/contacts'; });
+  await a.page.getByRole('searchbox', { name: 'Find people by username' }).fill(b.username);
+  await a.page.getByRole('region', { name: 'Contacts' }).getByRole('button', { name: b.display }).click();
   await expect(a.page.getByRole('region', { name: 'Chat with ' + b.display })).toBeVisible();
 }
 const say = async (p, text) => { await p.page.getByRole('textbox', { name: 'Message' }).fill(text); await p.page.getByRole('button', { name: 'Send' }).click(); };

@@ -308,6 +308,9 @@ async function syncChat(id: string) {
   }
 }
 
+/** Messages that just appeared, so the screen animates them once. */
+export const fresh = new Set<string>();
+
 /** Puts a message on screen in its right place. */
 function show(m: Message) {
   batch(() => {
@@ -317,11 +320,12 @@ function show(m: Message) {
     if (m.conversationId !== state.openId) return;
     set('messages', produce((list) => {
       const at = list.findIndex((x) => x.key === m.key);
-      if (at >= 0 && list[at]!.seq === m.seq) return void Object.assign(list[at]!, { ciphertext: undefined }, m);
-      if (at >= 0) list.splice(at, 1);
+      const old = at >= 0 ? list.splice(at, 1)[0]! : null;
       let i = list.length;
       while (i && list[i - 1]!.seq > m.seq) i--;
-      list.splice(i, 0, m);
+      // Keeping the same object keeps the same bubble on screen when only its ticks change.
+      list.splice(i, 0, old ? Object.assign(old, { ciphertext: undefined }, m) : m);
+      if (!old) fresh.add(m.key);
     }));
   });
 }
@@ -430,6 +434,7 @@ export async function openChat(id: string | null) {
   if (!c) return;
   const page = await store.page(c.id, Infinity, 20);
   if (state.openId !== id) return;
+  fresh.clear();
   set({ messages: page, hasOlder: page.length === 20 });
   markRead();
 }
