@@ -9,6 +9,8 @@ export const config = {
   trustProxy: env.TRUST_PROXY === 'true',
   // Header holding the visitor's real address, e.g. cf-connecting-ip. Set it only where the host always overwrites that header.
   clientIpHeader: env.CLIENT_IP_HEADER?.toLowerCase(),
+  // Lets one person become the owner in the app. At least 12 characters, or setup stays off.
+  setupCode: (env.SETUP_CODE ?? '').trim(),
   // Multiplies per-address limits. Automated tests share one address.
   limitScale: Number(env.LIMIT_SCALE ?? 1),
   liveCheckMs: Number(env.LIVE_CHECK_MS ?? 25_000),

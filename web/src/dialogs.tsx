@@ -1,7 +1,7 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { api } from './api.ts';
 import { backup, clearChat } from './backup.ts';
-import { explain, notify, send, setLists, star, state, time } from './engine.ts';
+import { emptyDevice, explain, notify, send, setLists, star, state, time } from './engine.ts';
 import { longTime } from './format.ts';
 import { asImage, fromBase64, photoUrl, shrink, toBase64 } from './images.ts';
 import { memberLink, QrCode } from './qr.tsx';
@@ -87,6 +87,25 @@ export function Join(p: { code: string }) {
             <Form action={s().joined ? 'Open' : 'Join'} onSubmit={async () => { if (!s().joined) { await api('POST', '/api/invites/' + p.code); await refreshSpaces(); } open(s().id); }} /></>
         )}</Show>
       </Show>
+    </Dialog>
+  );
+}
+
+/** First-time setup, with the code set in the hosting. */
+export function SetUp(p: { onClose: () => void }) {
+  const [code, setCode] = createSignal(''), [erase, setErase] = createSignal(false);
+  return (
+    <Dialog title="Set up JordChat" onClose={p.onClose}>
+      <p>Type the <b>SETUP_CODE</b> you saved in Render. You become the owner and get the admin panel.</p>
+      <Form action={erase() ? 'Erase everything and make me the owner' : 'Make me the owner'} danger={erase()} disabled={!code().trim()} onSubmit={async () => {
+        await api('POST', '/api/setup', { code: code(), erase: erase() });
+        if (erase()) return emptyDevice();
+        location.replace('/');
+      }}>
+        <Field label="Setup code" name="setup-code" type="password" autocomplete="off" value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
+        <label class="check"><input type="checkbox" checked={erase()} onChange={(e) => setErase(e.currentTarget.checked)} /> Also erase all old data</label>
+        <Show when={erase()}><p class="bad">Every other account, all chats and all posts are deleted for good. Your account @{state.me!.username} and your groups stay.</p></Show>
+      </Form>
     </Dialog>
   );
 }

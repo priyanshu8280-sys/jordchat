@@ -3,10 +3,11 @@ import { createSignal, onCleanup, onMount } from 'solid-js';
 import { readCode } from './qr.tsx';
 import { Icon, IconButton } from './ui.tsx';
 
+const start = 'Point the camera at a JordChat QR code';
 /** Reads JordChat codes with the camera, or from a saved picture. Nothing leaves the device. */
 export default function Scanner(p: { onFound: (path: string) => void; onClose: () => void }) {
   let el!: HTMLDialogElement, video!: HTMLVideoElement, file!: HTMLInputElement;
-  const [note, setNote] = createSignal('Point the camera at a JordChat QR code');
+  const [note, setNote] = createSignal(start);
   const canvas = document.createElement('canvas');
   let stream: MediaStream | undefined, timer = 0, done = false;
   const look = (from: CanvasImageSource, w: number, h: number, most: number) => {
@@ -37,7 +38,7 @@ export default function Scanner(p: { onFound: (path: string) => void; onClose: (
       video.srcObject = stream;
       await video.play();
       step();
-    } catch { setNote('The camera is not available. Allow it for JordChat in your browser, or choose a picture of the code.'); }
+    } catch { if (note() === start) setNote('The camera is not available. Allow it for JordChat in your browser, or choose a picture of the code.'); }
   });
   onCleanup(() => { done = true; clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()); el.close(); });
   const pick = async (f?: File) => {

@@ -536,6 +536,8 @@ export function clearUnread(id: string) {
   saveChat(id);
   api('POST', `/api/conversations/${id}/receipts`, { read: c.lastSeq }).catch((e) => notify(explain(e)));
 }
+/** After everything was erased on the server. */
+export async function emptyDevice() { await store.empty(); location.replace('/'); }
 export const storedAfter = (id: string, seq: number, limit: number) => store.after(id, seq, limit);
 /** Empties a chat on this device. The backup is made first, see backup.ts. */
 export async function forget(id: string) {

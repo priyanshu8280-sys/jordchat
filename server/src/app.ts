@@ -16,6 +16,7 @@ import { chatRoutes } from './routes-chat.ts';
 import { keyRoutes } from './routes-keys.ts';
 import { photoRoutes } from './routes-photo.ts';
 import { keepDays, recoveryRoutes } from './routes-recovery.ts';
+import { setupRoutes } from './routes-setup.ts';
 import { spaceRoutes } from './routes-spaces.ts';
 import type { Auth } from './sessions.ts';
 import { findAuth, revokeSessions } from './sessions.ts';
@@ -74,6 +75,7 @@ export async function buildApp(db: Db, { log = true } = {}) {
   await signedIn(photoRoutes);
   await signedIn(spaceRoutes);
   await signedIn(recoveryRoutes);
+  await signedIn(setupRoutes);
   await signedIn(adminRoutes);
 
   const web = fileURLToPath(new URL('../../web/dist', import.meta.url));

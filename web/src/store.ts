@@ -82,6 +82,15 @@ export class Store {
   star(s: Star) { return done(this.at('stars', 'readwrite').put(s)); }
   unstar(key: string) { return done(this.at('stars', 'readwrite').delete(key)); }
 
+  /** Removes every chat and message, but keeps the login. */
+  empty() {
+    return new Promise<void>((ok, no) => {
+      const t = this.db.transaction(['messages', 'chats', 'stars'], 'readwrite');
+      for (const name of ['messages', 'chats', 'stars']) t.objectStore(name).clear();
+      t.oncomplete = () => ok();
+      t.onabort = t.onerror = () => no(t.error);
+    });
+  }
   /** Sent messages newer than a point, oldest first. */
   after(conversationId: string, seq: number, limit: number): Promise<Message[]> {
     return done(this.at('messages').index('order').getAll(IDBKeyRange.bound([conversationId, seq], [conversationId, PENDING], true, true), limit));

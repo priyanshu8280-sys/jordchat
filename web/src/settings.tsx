@@ -2,7 +2,7 @@ import { createResource, createSignal, For, Match, Show, Switch, type JSX } from
 import { api } from './api.ts';
 import { explain, logOut, notify, setMe, state, updateMe } from './engine.ts';
 import { backup } from './backup.ts';
-import { MyCode, Starred } from './dialogs.tsx';
+import { MyCode, SetUp, Starred } from './dialogs.tsx';
 import { longTime } from './format.ts';
 import { PhotoPicker } from './photo.tsx';
 import { RecoverChats } from './recovery.tsx';
@@ -10,10 +10,11 @@ import { isAdmin } from './spaces.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
 import { Avatar, Dialog, Field, Form, Icon, Logo, Name, RecoveryCodes, Badge, type IconName } from './ui.tsx';
 
-type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout' | 'starred' | 'code' | 'recover';
+type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout' | 'starred' | 'code' | 'recover' | 'setup';
 export function Settings() {
   const [panel, setPanel] = createSignal<Panel | null>(null);
   const close = () => setPanel(null);
+  const [setup] = createResource(() => api('GET', '/api/setup').then((r) => r.available as boolean, () => false));
   const Line = (p: { icon: IconName; to: Panel; children: JSX.Element; note?: string; danger?: boolean }) => (
     <button type="button" class="line" classList={{ danger: p.danger }} onClick={() => setPanel(p.to)}><Icon name={p.icon} /><span>{p.children}<Show when={p.note}><small>{p.note}</small></Show></span><Icon name="next" /></button>
   );
@@ -27,6 +28,7 @@ export function Settings() {
             <button type="button" class="edit" aria-label="Edit your photo and profile" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} photo={me().photo} /><i><Icon name="pencil" /></i></button>
             <h1>{me().displayName}<Badge verified={me().verified} admin={me().role !== 'member'} /></h1><p class="dim">@{me().username}</p><Show when={me().bio}><p>{me().bio}</p></Show>
           </div>
+          <Show when={setup.latest}><div class="card"><Line icon="key" to="setup" note="Become the owner, or erase old data">Set up JordChat</Line></div></Show>
           <Show when={isAdmin()}><div class="card"><a class="line" href="#/admin"><Icon name="shield" /><span>Admin panel<small>Groups, rules, people and activity</small></span><Icon name="next" /></a></div></Show>
  <div class="card"><Line icon="qr" to="code" note={'ID ' + me().memberId.replace(/(.{4})/, '$1 ')}>My QR code</Line><Line icon="restore" to="recover" note="After clearing a chat or resetting your phone">Recover chats</Line></div>
           <div class="card"><Line icon="star" to="starred" note="Messages and IDs you saved">Starred</Line></div>
@@ -52,6 +54,7 @@ export function Settings() {
         <Match when={panel() === 'password'}><Password onClose={close} /></Match>
         <Match when={panel() === 'codes'}><Codes onClose={close} /></Match>
         <Match when={panel() === 'activity'}><Activity onClose={close} /></Match>
+        <Match when={panel() === 'setup'}><SetUp onClose={close} /></Match>
         <Match when={panel() === 'code'}><MyCode onClose={close} /></Match>
         <Match when={panel() === 'recover'}><RecoverChats onClose={close} /></Match>
         <Match when={panel() === 'starred'}><Starred onClose={close} /></Match>

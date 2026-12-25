@@ -36,6 +36,9 @@ export class Hub {
   sendToSession(userId: string, sessionId: string, event: object) {
     for (const c of this.users.get(userId) ?? []) if (c.sessionId === sessionId && c.socket.readyState === 1) c.socket.send(JSON.stringify(event));
   }
+  closeOthers(userId: string) {
+    for (const [id, set] of [...this.users]) if (id !== userId) for (const c of [...set]) c.socket.close(4001, 'signed out');
+  }
   closeSessions(userId: string, sessionIds: string[]) {
     for (const c of [...(this.users.get(userId) ?? [])]) if (sessionIds.includes(c.sessionId)) c.socket.close(4001, 'signed out');
   }

@@ -36,7 +36,7 @@ No app is unhackable. This page says what JordChat protects today and what it do
 | API abuse, denial of service | Size limits, request limits, limited password hashing | Protection in front of the server |
 | Database theft | Messages unreadable, passwords and tokens hashed | Encrypted backups |
 | Privilege escalation | Every request checks membership or role on the server. Admins cannot raise anyone or change the owner. Tested per route | |
-| Unauthorised admin access | Admin role plus the password again every 30 minutes. The first owner is set in the database | MFA |
+| Unauthorised admin access | Admin role plus the password again every 30 minutes. The first owner needs a secret code set in the hosting | MFA |
 | Message tampering | Rejected by encryption | |
 | Cross-site attacks (XSS, CSRF) | Strict content policy, escaped output, Origin check | |
 | SQL injection | Parameterised queries only | |
