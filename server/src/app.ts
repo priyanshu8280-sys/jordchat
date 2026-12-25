@@ -15,6 +15,7 @@ import { adminRoutes } from './routes-admin.ts';
 import { chatRoutes } from './routes-chat.ts';
 import { keyRoutes } from './routes-keys.ts';
 import { photoRoutes } from './routes-photo.ts';
+import { keepDays, recoveryRoutes } from './routes-recovery.ts';
 import { spaceRoutes } from './routes-spaces.ts';
 import type { Auth } from './sessions.ts';
 import { findAuth, revokeSessions } from './sessions.ts';
@@ -39,7 +40,7 @@ export async function buildApp(db: Db, { log = true } = {}) {
     if (typeof address === 'string' && isIP(address)) Object.defineProperty(req, 'ip', { value: address });
     reply.headers({
       'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cross-origin-opener-policy': 'same-origin',
-      'cross-origin-resource-policy': 'same-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+      'cross-origin-resource-policy': 'same-origin', 'permissions-policy': 'camera=(self), microphone=(), geolocation=(), payment=()',
       ...(config.origin.startsWith('https') && { 'strict-transport-security': 'max-age=31536000' }),
     });
     if (!req.url.startsWith('/api/')) return;
@@ -72,6 +73,7 @@ export async function buildApp(db: Db, { log = true } = {}) {
   await signedIn(keyRoutes);
   await signedIn(photoRoutes);
   await signedIn(spaceRoutes);
+  await signedIn(recoveryRoutes);
   await signedIn(adminRoutes);
 
   const web = fileURLToPath(new URL('../../web/dist', import.meta.url));
@@ -90,6 +92,7 @@ export async function buildApp(db: Db, { log = true } = {}) {
     sweepBuckets();
     await db.query('DELETE FROM rate_limits WHERE resets_at < now()');
     await db.query("DELETE FROM used_refresh_tokens WHERE used_at < now() - interval '90 days'");
+    await db.query("DELETE FROM backups WHERE created_at < now() - $1 * interval '1 day'", [keepDays]);
     await db.query("DELETE FROM post_photos f WHERE post_id IS NULL AND created_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM spaces WHERE photo_id = f.id)");
     for (const r of (await db.query('SELECT DISTINCT user_id, id FROM sessions WHERE revoked_at IS NULL AND refresh_expires_at < now()')).rows)
       (await revokeSessions(db, hub, r.user_id, { only: r.id })).close();

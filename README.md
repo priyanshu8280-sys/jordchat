@@ -39,6 +39,10 @@ UPDATE users SET role = 'owner', verified = true, display_name = 'Jord Shivam' W
 
 5. Open **Settings, Admin panel** and type your password. Under **Groups**, open **Main Group** and set who **DM to admin** goes to.
 
+6. Under **Recovery**, make the backup code and keep it safe. Without it, cleared chats cannot be recovered.
+
+To erase all accounts, chats and posts and start again, run [docs/start-fresh.sql](docs/start-fresh.sql) in Neon's SQL Editor. This cannot be undone.
+
 This is for trying it out. The free app sleeps after 15 quiet minutes and takes about a minute to wake. Anyone with the link can register.
 
 ## For developers

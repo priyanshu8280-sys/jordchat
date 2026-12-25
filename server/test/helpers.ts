@@ -16,6 +16,7 @@ export async function startServer() {
   const db = connect(url.href);
   await db.query(`CREATE SCHEMA ${space}`);
   await migrate(db);
+  await db.query("UPDATE settings SET value = 'true' WHERE name = 'memberChats'"); // most tests need two ordinary people to talk
   const app = await buildApp(db, { log: false });
   await app.listen({ port: 0, host: '127.0.0.1' });
   const port = (app.server.address() as { port: number }).port;

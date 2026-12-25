@@ -4,6 +4,7 @@ import { tx } from './db.ts';
 import { AppError, notFound } from './errors.ts';
 import type { Hub } from './hub.ts';
 import { hit, throttle } from './limits.ts';
+import { mayChat, memberChats } from './settings.ts';
 
 const uuid = { type: 'string', format: 'uuid' };
 const params = { type: 'object', properties: { id: uuid } };
@@ -27,7 +28,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
       `SELECT c.id, c.last_seq AS "lastSeq", c.created_at AS "createdAt", m.muted, m.read_seq AS "readSeq",
          m.delivered_seq AS "deliveredSeq", p.read_seq AS "peerReadSeq", p.delivered_seq AS "peerDeliveredSeq",
          (SELECT count(*)::int FROM messages x WHERE x.conversation_id = c.id AND x.seq > m.read_seq AND x.sender_id <> $1 AND NOT x.silent) AS unread,
-         u.id AS "peerId", u.username, u.display_name AS "displayName", u.bio, u.verified, u.show_presence, u.last_seen_at, (SELECT id FROM photos WHERE user_id = u.id) AS photo,
+         u.id AS "peerId", u.username, u.display_name AS "displayName", u.bio, u.verified, u.role, u.show_presence, u.last_seen_at, (SELECT id FROM photos WHERE user_id = u.id) AS photo,
          EXISTS (SELECT 1 FROM blocks WHERE blocker_id = $1 AND blocked_id = u.id) AS blocked,
          EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $1) AS blocked_me,
          (SELECT row_to_json(l) FROM (SELECT ${messageColumns} FROM messages WHERE conversation_id = c.id ORDER BY seq DESC LIMIT 1) l) AS last
@@ -35,9 +36,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
        JOIN conversation_members p ON p.conversation_id = c.id AND p.user_id <> $1 JOIN users u ON u.id = p.user_id
        WHERE m.user_id = $1 AND ($2::uuid IS NULL OR c.id = $2) AND (c.last_seq > 0 OR c.created_by = $1)
        ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT 500`, [userId, only ?? null]);
-    return rows.map(({ peerId, username, displayName, bio, verified, show_presence, last_seen_at, blocked, blocked_me, photo, ...c }) => {
+    return rows.map(({ peerId, username, displayName, bio, verified, show_presence, last_seen_at, blocked, blocked_me, photo, role, ...c }) => {
       const visible = show_presence && !blocked && !blocked_me;
-      return { ...c, peer: { id: peerId, username, displayName, bio, verified, blocked, photo: blocked_me ? null : photo, online: visible && hub.online(peerId), lastSeenAt: visible ? last_seen_at : null } };
+      return { ...c, peer: { id: peerId, username, displayName, bio, verified, admin: role !== 'member', blocked, photo: blocked_me ? null : photo, online: visible && hub.online(peerId), lastSeenAt: visible ? last_seen_at : null } };
     });
   };
 
@@ -45,10 +46,12 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     throttle('search:' + req.auth.userId, 20, 1);
     const q = (req.query as { q: string }).q.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '');
     if (q.length < 3) return { users: [] };
+    // Members find only admins and trusted people, unless the owner allows member chats.
+    const everyone = req.auth.role !== 'member' || req.auth.verified || (await memberChats(db));
     const { rows } = await db.query(
-      `SELECT id, username, display_name AS "displayName", verified, (SELECT id FROM photos WHERE user_id = u.id) AS photo FROM users u
-       WHERE username LIKE $1 AND id <> $2 AND status = 'active' AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $2)
-       ORDER BY username = $3 DESC, verified DESC, username LIMIT 10`, [q.replaceAll('_', '\\_') + '%', req.auth.userId, q]);
+      `SELECT id, username, display_name AS "displayName", verified, role <> 'member' AS admin, (SELECT id FROM photos WHERE user_id = u.id) AS photo FROM users u
+       WHERE username LIKE $1 AND id <> $2 AND status = 'active' AND ($4 OR role <> 'member' OR verified) AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $2)
+       ORDER BY username = $3 DESC, verified DESC, username LIMIT 10`, [q.replaceAll('_', '\\_') + '%', req.auth.userId, q, everyone]);
     return { users: rows };
   });
 
@@ -59,6 +62,18 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     return { conversation };
   });
 
+  /** Who the other person is. Admins see every group they are in and their member ID, members only the groups both share. */
+  app.get('/api/conversations/:id/about', { schema: { params } }, async (req) => {
+    const { userId, role } = req.auth;
+    const other = (await memberIds(db, (req.params as { id: string }).id, userId)).find((x) => x !== userId)!;
+    const { rows } = await db.query(
+      `SELECT u.created_at AS "joinedAt", CASE WHEN $3 THEN u.member_id END AS "memberId",
+         coalesce((SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'kind', s.kind, 'photo', s.photo_id) ORDER BY s.position) FROM spaces s JOIN space_members m ON m.space_id = s.id AND m.user_id = u.id
+           WHERE s.archived_at IS NULL AND ($3 OR EXISTS (SELECT 1 FROM space_members WHERE space_id = s.id AND user_id = $2))), '[]') AS groups
+       FROM users u WHERE u.id = $1`, [other, userId, role !== 'member']);
+    return { about: rows[0] };
+  });
+
   app.post('/api/conversations', { schema: { body: { type: 'object', properties: { userId: uuid }, required: ['userId'] } } }, async (req) => {
     const me = req.auth.userId;
     const other = (req.body as { userId: string }).userId;
@@ -67,7 +82,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     let id = (await db.query('SELECT id FROM conversations WHERE direct_key = $1', [key])).rows[0]?.id;
     if (!id) {
       const target = await db.query("SELECT 1 FROM users WHERE id = $1 AND status = 'active'", [other]);
-      if (!target.rowCount || (await blockedBetween(db, me, [other]))) throw notFound();
+      if (!target.rowCount || (await blockedBetween(db, me, [other])) || !(await mayChat(db, req.auth, [other]))) throw notFound();
       await hit(db, 'new-chat:' + me, req.auth.verified ? 500 : req.auth.accountAgeDays < 7 ? 20 : 60, 86400);
       id = await tx(db, async (q) => {
         const made = (await q.query('INSERT INTO conversations (direct_key, created_by) VALUES ($1,$2) ON CONFLICT (direct_key) DO NOTHING RETURNING id', [key, me])).rows[0];
@@ -115,6 +130,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
       const existing = (await q.query(`SELECT ${messageColumns} FROM messages WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`, [id, userId, b.clientId])).rows[0];
       if (existing) return { message: existing, isNew: false };
       if (await blockedBetween(q, userId, others)) throw new AppError(403, 'cannot_send', 'You cannot send messages in this chat.');
+      if (!(await mayChat(q, req.auth, others))) throw new AppError(403, 'admins_only', 'Members can only message admins and trusted people.');
       const devices = (await q.query('SELECT user_id, device_id FROM device_keys WHERE user_id = ANY($1) AND device_id <> $2', [members, deviceId])).rows;
       if (!devices.some((d) => others.includes(d.user_id))) throw new AppError(409, 'no_devices', 'They are not signed in on any device yet.');
       // The sender must have encrypted for exactly the devices that exist now.

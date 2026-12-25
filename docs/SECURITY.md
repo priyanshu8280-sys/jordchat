@@ -16,12 +16,14 @@ No app is unhackable. This page says what JordChat protects today and what it do
 - **The server hands out public keys.** A hacked server could add a false device. People can detect this by comparing safety codes. There is no automatic warning yet when a code changes.
 - **Megolm trade-off:** someone who steals one device's current chat key can read later messages until that key is replaced.
 - **Groups and channels** are not end-to-end encrypted. The server stores posts so new members can read them, and the app says so.
+- **Group QR codes** let in anyone who has one. Make a new code to stop an old one. Removed people cannot use any code.
 - **Lists** are stored on the server by name, so they work on every device.
 - **Asking about an ID** sends a copy of the post inside the encrypted private chat.
 - **Profile photos** are not end-to-end encrypted. The server stores them, and signed-in people can see them unless blocked.
 - **Metadata:** the server knows who talks to whom, when, message sizes, IP addresses and online times.
 - **An unlocked device:** saved messages on the device are not separately encrypted until App Lock exists.
-- **Lost devices:** message history is not backed up. Logging out erases it.
+- **Chat backup:** once the owner switches it on, each device also locks a text copy of private chats for the backup vault, including messages deleted or cleared later. Whoever holds the backup code **and** can reach the stored copies can read them. The server releases a copy only while that person has a recovery request waiting, logs it, and shows it in their account activity. Someone with direct database access and the code could go around that. Users are told about the copy in the app.
+- **Backup code:** it never reaches the server. If it is lost, no copy can be opened. Copies are erased after 180 days.
 - **Database encryption and backups** depend on the hosting, which is not set up yet.
 
 ## Threats

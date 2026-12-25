@@ -1,14 +1,16 @@
 import { createResource, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js';
 import { api } from './api.ts';
 import { explain, logOut, notify, setMe, state, updateMe } from './engine.ts';
-import { Starred } from './dialogs.tsx';
+import { backup } from './backup.ts';
+import { MyCode, Starred } from './dialogs.tsx';
 import { longTime } from './format.ts';
 import { PhotoPicker } from './photo.tsx';
+import { RecoverChats } from './recovery.tsx';
 import { isAdmin } from './spaces.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
-import { Avatar, Dialog, Field, Form, Icon, Logo, Name, RecoveryCodes, Verified, type IconName } from './ui.tsx';
+import { Avatar, Dialog, Field, Form, Icon, Logo, Name, RecoveryCodes, Badge, type IconName } from './ui.tsx';
 
-type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout' | 'starred';
+type Panel = 'profile' | 'theme' | 'devices' | 'password' | 'codes' | 'activity' | 'logout' | 'starred' | 'code' | 'recover';
 export function Settings() {
   const [panel, setPanel] = createSignal<Panel | null>(null);
   const close = () => setPanel(null);
@@ -23,9 +25,10 @@ export function Settings() {
         <div class="rows settings">
           <div class="profile">
             <button type="button" class="edit" aria-label="Edit your photo and profile" onClick={() => setPanel('profile')}><Avatar id={me().id} name={me().displayName} photo={me().photo} /><i><Icon name="pencil" /></i></button>
-            <h1>{me().displayName}<Show when={me().verified}><Verified /></Show></h1><p class="dim">@{me().username}</p><Show when={me().bio}><p>{me().bio}</p></Show>
+            <h1>{me().displayName}<Badge verified={me().verified} admin={me().role !== 'member'} /></h1><p class="dim">@{me().username}</p><Show when={me().bio}><p>{me().bio}</p></Show>
           </div>
           <Show when={isAdmin()}><div class="card"><a class="line" href="#/admin"><Icon name="shield" /><span>Admin panel<small>Groups, rules, people and activity</small></span><Icon name="next" /></a></div></Show>
+ <div class="card"><Line icon="qr" to="code" note={'ID ' + me().memberId.replace(/(.{4})/, '$1 ')}>My QR code</Line><Line icon="restore" to="recover" note="After clearing a chat or resetting your phone">Recover chats</Line></div>
           <div class="card"><Line icon="star" to="starred" note="Messages and IDs you saved">Starred</Line></div>
           <h2 class="group">Appearance and privacy</h2>
           <div class="card">
@@ -49,6 +52,8 @@ export function Settings() {
         <Match when={panel() === 'password'}><Password onClose={close} /></Match>
         <Match when={panel() === 'codes'}><Codes onClose={close} /></Match>
         <Match when={panel() === 'activity'}><Activity onClose={close} /></Match>
+        <Match when={panel() === 'code'}><MyCode onClose={close} /></Match>
+        <Match when={panel() === 'recover'}><RecoverChats onClose={close} /></Match>
         <Match when={panel() === 'starred'}><Starred onClose={close} /></Match>
         <Match when={panel() === 'logout'}><LogOut onClose={close} /></Match>
       </Switch>
@@ -120,7 +125,7 @@ function Codes(p: { onClose: () => void }) {
 
 const eventNames: Record<string, string> = {
   registered: 'Account created', login: 'Logged in', login_failed: 'Wrong password entered', recovered: 'Password reset with a recovery code', password_changed: 'Password changed', recovery_codes_replaced: 'New recovery codes made',
-  device_logged_out: 'A device was logged out', logout_this: 'Logged out', logout_others: 'Other devices logged out', logout_all: 'Logged out everywhere', refresh_token_reused: 'A copied login was blocked', admin_verify: 'Verified as admin', admin_unverify: 'Verification removed', admin_restore: 'Account restored', admin_suspend: 'Account suspended', admin_name: 'Name changed by the owner', login_refused_suspended: 'Login refused while suspended',
+  device_logged_out: 'A device was logged out', logout_this: 'Logged out', logout_others: 'Other devices logged out', logout_all: 'Logged out everywhere', refresh_token_reused: 'A copied login was blocked', recovery_asked: 'You asked to recover your chats', backup_opened: 'An admin opened your chat backup to check your request', chats_recovered: 'Chats recovered', admin_unlock_failed: 'Wrong password for the admin panel', admin_owner: 'Made the owner', admin_verify: 'Given the blue tick', admin_unverify: 'Verification removed', admin_restore: 'Account restored', admin_suspend: 'Account suspended', admin_name: 'Name changed by the owner', login_refused_suspended: 'Login refused while suspended',
 };
 function Activity(p: { onClose: () => void }) {
   const [list] = createResource(() => api('GET', '/api/me/security-events').then((r) => r.events as { id: number; type: string; ip: string; userAgent: string; createdAt: string }[]));
@@ -138,7 +143,7 @@ function LogOut(p: { onClose: () => void }) {
   const [everywhere, setEverywhere] = createSignal(false);
   return (
     <Dialog title="Log out" onClose={p.onClose}>
-      <p><b>Your messages will be erased from this device.</b> They are encrypted for this device only, so logging in again will not bring them back.</p>
+      <p><b>Your messages will be erased from this device.</b> {backup.vault ? 'To get them back later, ask under Recover chats.' : 'They are encrypted for this device only, so logging in again will not bring them back.'}</p>
       <Form action="Log out" danger onSubmit={() => logOut(everywhere() ? 'all' : 'this')}>
         <label class="check"><input type="checkbox" checked={everywhere()} onChange={(e) => setEverywhere(e.currentTarget.checked)} /> Log out of all my devices</label>
       </Form>

@@ -8,7 +8,7 @@ type Mode = 'login' | 'register' | 'recover';
 const [typedName, setTypedName] = createSignal('');
 const [locked, setLocked] = createSignal(false);
 
-export function Welcome() {
+export function Welcome(p: { joining: boolean }) {
   const [mode, setMode] = createSignal<Mode>('login');
   const change = (to: Mode) => { setMode(to); setTypedName(''); setLocked(false); };
   return (
@@ -17,6 +17,7 @@ export function Welcome() {
       <div class="welcome-side">
         <section class="welcome-card">
           <div class="brand"><Logo /><Name /></div>
+          <Show when={p.joining && state.phase !== 'codes'}><p class="joining">You scanned a group code. Log in or create an account to join.</p></Show>
           <Show when={state.phase !== 'codes'} fallback={<div class="step"><h1>Save your recovery codes</h1><RecoveryCodes codes={state.codes} username={state.me!.username} onDone={() => set({ codes: [], phase: 'ready' })} /></div>}>
             <Show when={mode() !== 'recover'}><Tabs label="Log in or create an account" value={mode() as 'login' | 'register'} options={[['login', 'Log in'], ['register', 'Create account']]} onChange={change} /></Show>
             <Switch>

@@ -106,8 +106,8 @@ test('group rules: who gets the DM, who can post, and channels stay admin only',
   const seen = await space(user, 'Main Group');
   assert.equal(seen.contact.username, 'the_helper');
   assert.equal(seen.dmText, 'I want this ID');
-  const chat = (await admin.api('POST', '/api/admin/spaces', { kind: 'group', name: 'Community', membersCanPost: true })).space;
-  await fails(post(user, chat.id, 'hi'), 'cannot_post');
+  const chat = (await admin.api('POST', '/api/admin/spaces', { kind: 'group', name: 'Community', membersCanPost: true, listed: true })).space;
+  await fails(post(user, chat.id, 'hi'), 'not_found');
   await user.api('POST', `/api/spaces/${chat.id}/join`);
   const mine = await post(user, chat.id, 'hi all');
   await user.api('DELETE', '/api/posts/' + mine.id);

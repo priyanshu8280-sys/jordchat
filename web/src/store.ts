@@ -9,7 +9,7 @@ export type Message = {
 } & Extras;
 /** A saved copy of a starred message or post. */
 export type Star = { key: string; from: string; place: string; link: string; text: string; photo?: string; at: number };
-export type Peer = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo?: string | null; blocked: boolean; online: boolean; lastSeenAt: string | null };
+export type Peer = { id: string; username: string; displayName: string; bio: string; verified: boolean; admin?: boolean; photo?: string | null; blocked: boolean; online: boolean; lastSeenAt: string | null };
 export type Chat = {
   id: string; peer: Peer; lastSeq: number; createdAt: string; muted: boolean; unread: number;
   readSeq: number; deliveredSeq: number; peerReadSeq: number; peerDeliveredSeq: number;
@@ -81,6 +81,20 @@ export class Store {
   stars(): Promise<Star[]> { return done(this.at('stars').getAll()); }
   star(s: Star) { return done(this.at('stars', 'readwrite').put(s)); }
   unstar(key: string) { return done(this.at('stars', 'readwrite').delete(key)); }
+
+  /** Sent messages newer than a point, oldest first. */
+  after(conversationId: string, seq: number, limit: number): Promise<Message[]> {
+    return done(this.at('messages').index('order').getAll(IDBKeyRange.bound([conversationId, seq], [conversationId, PENDING], true, true), limit));
+  }
+  clear(conversationId: string) {
+    return new Promise<void>((ok, no) => {
+      const t = this.db.transaction('messages', 'readwrite');
+      const cursor = t.objectStore('messages').index('order').openCursor(IDBKeyRange.bound([conversationId, -1], [conversationId, Infinity]));
+      cursor.onsuccess = () => { cursor.result?.delete(); cursor.result?.continue(); };
+      t.oncomplete = () => ok();
+      t.onabort = t.onerror = () => no(t.error);
+    });
+  }
 
   async unsent(): Promise<Message[]> {
     const all: Message[] = await done(this.at('messages').getAll());

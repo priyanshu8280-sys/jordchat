@@ -101,7 +101,7 @@ test('safety codes match, and blocking works', async ({ browser }) => {
   await startChat(a, b);
   await say(a, 'hi');
   await b.page.locator('a.row[href^="#/chat/"]').click();
-  const code = async (p, name) => { await p.page.getByRole('button', { name: 'Details for ' + name }).click(); return p.page.locator('.safety').textContent(); };
+  const code = async (p, name) => { await p.page.getByRole('button', { name: 'Details for ' + name }).click(); await p.page.getByText('Safety code').click(); return p.page.locator('.safety').textContent(); };
   expect(await code(a, 'Safe B')).toBe(await code(b, 'Safe A'));
   await a.page.getByRole('button', { name: 'Close' }).click();
   await b.page.getByRole('button', { name: 'Block Safe A' }).click();

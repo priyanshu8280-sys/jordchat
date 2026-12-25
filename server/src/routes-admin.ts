@@ -5,6 +5,7 @@ import { AppError, notFound } from './errors.ts';
 import type { Hub } from './hub.ts';
 import { clearLimit, hit } from './limits.ts';
 import { logAdmin, requireAdmin, requireOwner } from './roles.ts';
+import { adminRecoveryRoutes } from './routes-recovery.ts';
 import { listSpaces } from './routes-spaces.ts';
 import { checkPassword } from './secrets.ts';
 import { logEvent, revokeSessions } from './sessions.ts';
@@ -45,11 +46,11 @@ export function adminRoutes(app: FastifyInstance, db: Db, hub: Hub) {
   });
 
   const fields = {
-    kind: { enum: ['group', 'channel'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, description: { type: 'string', maxLength: 300 }, membersCanPost: flag, everyoneJoins: flag, pinned: flag,
+    kind: { enum: ['group', 'channel'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, description: { type: 'string', maxLength: 300 }, membersCanPost: flag, everyoneJoins: flag, pinned: flag, listed: flag,
     position: { type: 'integer', minimum: 0, maximum: 999 }, contact: { type: 'string', maxLength: 21 }, dmText: { type: 'string', minLength: 1, maxLength: 300 }, photo: { ...uuid, nullable: true },
   };
-  type Fields = Partial<{ kind: string; name: string; description: string; membersCanPost: boolean; everyoneJoins: boolean; pinned: boolean; position: number; contact: string; dmText: string; photo: string | null }>;
-  const columns: Record<string, string> = { kind: 'kind', name: 'name', description: 'description', membersCanPost: 'members_can_post', everyoneJoins: 'everyone_joins', pinned: 'pinned', position: 'position', dmText: 'dm_text', photo: 'photo_id' };
+  type Fields = Partial<{ kind: string; name: string; description: string; membersCanPost: boolean; everyoneJoins: boolean; pinned: boolean; listed: boolean; position: number; contact: string; dmText: string; photo: string | null }>;
+  const columns: Record<string, string> = { kind: 'kind', name: 'name', description: 'description', membersCanPost: 'members_can_post', everyoneJoins: 'everyone_joins', pinned: 'pinned', listed: 'listed', position: 'position', dmText: 'dm_text', photo: 'photo_id' };
 
   const save = (spaceId: string | null) => async (req: any) => {
     const b = req.body as Fields;
@@ -59,8 +60,9 @@ export function adminRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     if (values.name === '' || values.dm_text === '') throw new AppError(400, 'empty', 'The name and automatic message cannot be empty.');
     if (b.contact !== undefined) {
       const name = b.contact.trim().replace(/^@/, '').toLowerCase();
-      const user = name ? (await db.query("SELECT id FROM users WHERE username = $1 AND status = 'active'", [name])).rows[0] : null;
+      const user = name ? (await db.query("SELECT id, role, verified FROM users WHERE username = $1 AND status = 'active'", [name])).rows[0] : null;
       if (name && !user) throw new AppError(400, 'no_user', `Nobody has the username @${name}.`);
+      if (user && user.role === 'member' && !user.verified) throw new AppError(400, 'not_trusted', `@${name} needs to be an admin or have the blue tick first. Set that under People.`);
       values.contact_id = user?.id ?? null;
     }
     const spaceIdDone = await tx(db, async (q) => {
@@ -90,6 +92,24 @@ export function adminRoutes(app: FastifyInstance, db: Db, hub: Hub) {
     hub.sendAll({ t: 'spaces' });
     return {};
   });
+
+  app.post('/api/admin/spaces/:id/invite', { schema: { params } }, async (req) => {
+    const { rows } = await db.query("UPDATE spaces SET invite_code = replace(gen_random_uuid()::text, '-', '') WHERE id = $1 AND archived_at IS NULL RETURNING name, invite_code", [(req.params as { id: string }).id]);
+    if (!rows[0]) throw notFound();
+    await logAdmin(db, req.auth, 'made a new QR code for', rows[0].name);
+    return { invite: rows[0].invite_code };
+  });
+
+  app.get('/api/admin/settings', async () => ({ settings: Object.fromEntries((await db.query('SELECT name, value FROM settings')).rows.map((r) => [r.name, r.value])) }));
+  app.patch('/api/admin/settings', { schema: { body: { type: 'object', additionalProperties: false, properties: { memberChats: flag }, required: ['memberChats'] } } }, async (req) => {
+    requireOwner(req.auth);
+    const { memberChats } = req.body as { memberChats: boolean };
+    await db.query("UPDATE settings SET value = $1::jsonb WHERE name = 'memberChats'", [String(memberChats)]);
+    await logAdmin(db, req.auth, memberChats ? 'let members message each other' : 'stopped members messaging each other');
+    hub.sendAll({ t: 'me' });
+    return {};
+  });
+  adminRecoveryRoutes(app, db, hub);
 
   app.get('/api/admin/spaces/:id/bans', { schema: { params } }, async (req) => ({
     bans: (await db.query('SELECT u.id, u.username, u.display_name AS "displayName", b.created_at AS "createdAt" FROM space_bans b JOIN users u ON u.id = b.user_id WHERE b.space_id = $1 ORDER BY b.created_at DESC LIMIT 200', [(req.params as { id: string }).id])).rows,
@@ -123,9 +143,11 @@ export function adminRoutes(app: FastifyInstance, db: Db, hub: Hub) {
   app.get('/api/admin/users', { schema: { querystring: { type: 'object', properties: { q: { type: 'string', maxLength: 40 } } } } }, async (req) => {
     const q = ((req.query as { q?: string }).q ?? '').trim().toLowerCase().replace(/^@/, '').replace(/[\\%_]/g, '\\$&');
     const { rows } = await db.query(
-      `SELECT id, username, display_name AS "displayName", verified, status, role, created_at AS "createdAt", last_seen_at AS "lastSeenAt", (SELECT id FROM photos WHERE user_id = u.id) AS photo,
+      `SELECT id, username, member_id AS "memberId", display_name AS "displayName", bio, verified, status, role,
+         coalesce((SELECT json_agg(s.name ORDER BY s.position) FROM space_members m JOIN spaces s ON s.id = m.space_id WHERE m.user_id = u.id AND s.archived_at IS NULL), '[]') AS groups,
+         (SELECT count(*)::int FROM conversation_members WHERE user_id = u.id) AS chats, created_at AS "createdAt", last_seen_at AS "lastSeenAt", (SELECT id FROM photos WHERE user_id = u.id) AS photo,
          (SELECT count(*)::int FROM sessions WHERE user_id = u.id AND revoked_at IS NULL) AS devices
-       FROM users u WHERE $1 = '' OR username LIKE $1 || '%' OR lower(display_name) LIKE '%' || $1 || '%' ORDER BY role = 'owner' DESC, role = 'admin' DESC, created_at DESC LIMIT 50`, [q]);
+       FROM users u WHERE $1 = '' OR username LIKE $1 || '%' OR lower(display_name) LIKE '%' || $1 || '%' OR (length($1) >= 4 AND member_id LIKE replace($1, ' ', '') || '%') ORDER BY role = 'owner' DESC, role = 'admin' DESC, created_at DESC LIMIT 50`, [q]);
     return { users: rows.map((u) => ({ ...u, online: hub.online(u.id) })) };
   });
   app.patch('/api/admin/users/:id', { schema: { params, body: { type: 'object', additionalProperties: false, properties: { verified: flag, status: { enum: ['active', 'suspended'] }, role: { enum: ['member', 'admin'] } } } } }, async (req) => {

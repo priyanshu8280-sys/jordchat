@@ -1,15 +1,17 @@
-import { createEffect, createSignal, on, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, on, Show } from 'solid-js';
+import { api } from './api.ts';
+import { backup } from './backup.ts';
 import type { Quote } from './crypto.ts';
 import { Composer } from './composer.tsx';
-import { Forward, fromBase64, Lists, PostDialog } from './dialogs.tsx';
+import { ClearChat, Forward, fromBase64, Lists, PostDialog, SpaceIcon } from './dialogs.tsx';
 import { block, deleteForEveryone, discardMessage, explain, fresh, loadOlder, mute, notify, react, retryMessage, safetyCode, send, setAtBottom, star, state, typing } from './engine.ts';
-import { clockTime, longTime } from './format.ts';
+import { clockTime, dayOf, longTime } from './format.ts';
 import { asImage, toBase64 } from './images.ts';
 import { hold, openMenu, type Item } from './menu.tsx';
 import { PENDING, type Chat, type Message } from './store.ts';
 import { Ticks } from './ticks.tsx';
 import { Linked, Reactions, Timeline } from './timeline.tsx';
-import { Avatar, Dialog, Icon, IconButton, Verified, Viewer } from './ui.tsx';
+import { Avatar, Dialog, Icon, IconButton, Badge, Viewer } from './ui.tsx';
 
 export const copy = (text: string) => navigator.clipboard.writeText(text).then(() => notify('Copied.'), () => notify('Copying is not allowed in this browser.'));
 
@@ -19,7 +21,7 @@ export const PickBar = (p: { count: number; onCopy: () => void; onDelete: () => 
 );
 
 export function ChatView(p: { chat: Chat; onBack: () => void }) {
-  const [info, setInfo] = createSignal(false), [lists, setLists] = createSignal(false);
+  const [info, setInfo] = createSignal(false), [lists, setLists] = createSignal(false), [clearing, setClearing] = createSignal(false);
   const [reply, setReply] = createSignal<Quote | null>(null);
   const [forward, setForward] = createSignal<Message | null>(null);
   const [about, setAbout] = createSignal<Message | null>(null);
@@ -54,15 +56,15 @@ export function ChatView(p: { chat: Chat; onBack: () => void }) {
           <IconButton icon="back" label="Back to chats" class="icon-button back" onClick={p.onBack} />
           <button type="button" class="who" onClick={() => setInfo(true)} aria-label={`Details for ${peer().displayName}`}>
             <Avatar id={peer().id} name={peer().displayName} photo={peer().photo} online={peer().online} />
-            <span><span class="row-line"><b>{peer().displayName}</b><Show when={peer().verified}><Verified /></Show></span><small classList={{ typing: !!state.typing[p.chat.id] }}>{status()}</small></span>
+            <span><span class="row-line"><b>{peer().displayName}</b><Badge verified={peer().verified} admin={peer().admin} /></span><small classList={{ typing: !!state.typing[p.chat.id] }}>{status()}</small></span>
           </button>
         </header>
       </Show>
       <Timeline id={p.chat.id} items={state.messages} me={state.me?.id ?? ''} hasOlder={state.hasOlder} loadOlder={loadOlder} newFrom={state.newFrom} unread={p.chat.unread} onBottom={setAtBottom}
         top={<>
-          <p><Icon name="lock" />Messages here are end-to-end encrypted. Only you and {peer().displayName} can read them.</p>
+          <p><Icon name="lock" />Messages here are end-to-end encrypted between you and {peer().displayName}.<Show when={backup.vault}> A locked copy is kept for {backup.keepDays} days for recovery. JordChat admins hold its key.</Show></p>
           <Show when={p.chat.gap}><p>Older messages stay on the device where you first read them.</p></Show>
-          <Show when={!peer().verified}><p class="warn">{peer().displayName} is not a verified JordChat admin. Never share passwords, OTPs or recovery codes.</p></Show>
+          <Show when={!peer().admin}><p class="warn">{peer().displayName} is {peer().verified ? 'trusted by JordChat, but is not an admin.' : 'not a JordChat admin.'} Never share passwords, OTPs or recovery codes.</p></Show>
         </>}>
         {(m, place) => <Bubble m={m} first={place.first} last={place.last} chat={p.chat} nameOf={nameOf} menu={menu(m)} picked={picked() ? picked()!.has(m.key) : null} onPick={() => toggle(m)} onPhoto={setPhoto} onPost={setPost} />}
       </Timeline>
@@ -70,8 +72,9 @@ export function ChatView(p: { chat: Chat; onBack: () => void }) {
         <Composer id={p.chat.id} placeholder="Message" photos={{ most: 1, side: 1280, bytes: 120_000 }} reply={reply() && { name: nameOf(reply()!.from), text: reply()!.text }} onCancelReply={() => setReply(null)} onTyping={typing}
           onSend={async (text, [first]) => { const quote = reply(); setReply(null); await send(p.chat.id, text, { ...(quote && { reply: { ...quote, text: quote.text.slice(0, 200) } }), ...(first && { photo: await toBase64(first) }) }); }} />
       </Show>
-      <Show when={info()}><Details chat={p.chat} onLists={() => { setInfo(false); setLists(true); }} onClose={() => setInfo(false)} /></Show>
+      <Show when={info()}><Details chat={p.chat} onLists={() => { setInfo(false); setLists(true); }} onClear={() => { setInfo(false); setClearing(true); }} onClose={() => setInfo(false)} /></Show>
       <Show when={lists()}><Lists chatId={p.chat.id} onClose={() => setLists(false)} /></Show>
+      <Show when={clearing()}><ClearChat chat={p.chat} onClose={() => setClearing(false)} /></Show>
       <Show when={forward()}>{(m) => <Forward text={m().text ?? ''} photos={async () => (m().photo ? [fromBase64(m().photo!)] : [])} onClose={() => setForward(null)} />}</Show>
       <Show when={about()}>{(m) => <Dialog title="Message info" onClose={() => setAbout(null)}><p>Sent {longTime(m().at)}</p><Show when={m().senderId === state.me?.id}><p>{m().seq <= p.chat.peerReadSeq ? `${peer().displayName} has read it.` : m().seq <= p.chat.peerDeliveredSeq ? `Delivered to ${peer().displayName}, not read yet.` : 'Not delivered yet.'}</p></Show></Dialog>}</Show>
       <Show when={photo()}><Viewer photos={[photo()!]} onClose={() => setPhoto(null)} /></Show>
@@ -103,20 +106,26 @@ function Bubble(p: { m: Message; first: boolean; last: boolean; chat: Chat; name
   );
 }
 
-function Details(p: { chat: Chat; onLists: () => void; onClose: () => void }) {
+function Details(p: { chat: Chat; onLists: () => void; onClear: () => void; onClose: () => void }) {
   const [code, setCode] = createSignal<string[] | null | undefined>();
   const [sure, setSure] = createSignal(false);
   safetyCode(p.chat.peer.id).then(setCode, () => setCode(null));
   const peer = () => p.chat.peer;
+  const [about] = createResource(() => api('GET', `/api/conversations/${p.chat.id}/about`).then((r) => r.about as { joinedAt: string; memberId: string | null; groups: { id: string; name: string; kind: string; photo: string | null }[] }));
   return (
     <Dialog title="Details" onClose={p.onClose}>
-      <div class="profile"><Avatar id={peer().id} name={peer().displayName} photo={peer().photo} /><h3>{peer().displayName}<Show when={peer().verified}><Verified /></Show></h3><p class="dim">@{peer().username}</p><Show when={peer().bio}><p>{peer().bio}</p></Show>
-        <Show when={peer().verified}><p class="good">Verified JordChat admin</p></Show></div>
+      <div class="profile"><Avatar id={peer().id} name={peer().displayName} photo={peer().photo} /><h3>{peer().displayName}<Badge verified={peer().verified} admin={peer().admin} /></h3><p class="dim">@{peer().username}</p><Show when={peer().bio}><p>{peer().bio}</p></Show>
+        <Show when={peer().verified || peer().admin}><p class="good">{peer().admin ? 'Official JordChat admin' : 'Trusted by JordChat'}</p></Show>
+        <Show when={!about.error && about()}>{(a) => <><Show when={a().memberId}><p class="member-id">ID {a().memberId!.replace(/(.{4})/, '$1 ')}</p></Show><p class="dim">On JordChat since {dayOf(a().joinedAt)}</p></>}</Show></div>
+      <Show when={!about.error && about()?.groups.length}><h4>{about()!.memberId ? 'Groups they joined' : 'Groups you share'}</h4>
+        <For each={about()!.groups}>{(g) => <a class="line" href={'#/space/' + g.id} onClick={p.onClose}><SpaceIcon space={g} /><span>{g.name}<small>{g.kind === 'channel' ? 'Channel' : 'Group'}</small></span></a>}</For></Show>
       <button type="button" class="line" onClick={p.onLists}><Icon name="tag" />Add to list</button>
       <button type="button" class="line" onClick={() => mute(p.chat.id, !p.chat.muted)}><Icon name={p.chat.muted ? 'bell' : 'mute'} />{p.chat.muted ? 'Unmute' : 'Mute'}</button>
-      <h4>Safety code</h4>
-      <p class="dim">To be sure nobody is in between, compare this code with {peer().displayName} in person or on a call. It changes when either of you adds a device.</p>
-      <Show when={code()} fallback={<p class="dim">{code() === undefined ? 'Working it out' : `Available after ${peer().displayName} next logs in.`}</p>}><p class="safety">{code()!.join(' ')}</p></Show>
+      <button type="button" class="line danger" onClick={p.onClear}><Icon name="broom" />Clear chat</button>
+      <details class="tuck"><summary><Icon name="lock" />Safety code</summary>
+        <p class="dim">To be sure nobody is in between, compare this code with {peer().displayName} in person or on a call. It changes when either of you adds a device.</p>
+        <Show when={code()} fallback={<p class="dim">{code() === undefined ? 'Working it out' : `Available after ${peer().displayName} next logs in.`}</p>}><p class="safety">{code()!.join(' ')}</p></Show>
+      </details>
       <Show when={sure()} fallback={<button type="button" class="line danger" onClick={() => (peer().blocked ? block(p.chat.id, false).catch((e) => notify(explain(e))) : setSure(true))}><Icon name="stop" />{peer().blocked ? 'Unblock' : `Block ${peer().displayName}`}</button>}>
         <p>They will not be able to message you or see when you are online.</p>
         <div class="pair"><button type="button" class="secondary" onClick={() => setSure(false)}>Cancel</button><button type="button" class="primary danger" onClick={() => block(p.chat.id, true).then(p.onClose, (e) => notify(explain(e)))}>Block</button></div>

@@ -19,24 +19,25 @@ const nobody = '00000000-0000-0000-0000-000000000000';
 export async function listSpaces(q: Q, auth: Auth, only?: string) {
   const { rows } = await q.query(
     `SELECT s.id, s.kind, s.name, s.description, s.photo_id AS photo, s.members_can_post AS "membersCanPost", s.everyone_joins AS "everyoneJoins", s.pinned, s.position,
-       s.dm_text AS "dmText", s.last_seq AS "lastSeq", m.user_id IS NOT NULL AS joined, coalesce(m.muted, false) AS muted, coalesce(m.read_seq, s.last_seq) AS "readSeq",
+       s.dm_text AS "dmText", s.listed, CASE WHEN $3 THEN s.invite_code END AS invite, s.last_seq AS "lastSeq", m.user_id IS NOT NULL AS joined, coalesce(m.muted, false) AS muted, coalesce(m.read_seq, s.last_seq) AS "readSeq",
        (SELECT count(*)::int FROM space_members WHERE space_id = s.id) AS members,
        CASE WHEN m.user_id IS NULL THEN 0 ELSE (SELECT count(*)::int FROM posts p WHERE p.space_id = s.id AND p.seq > m.read_seq AND p.author_id <> $1 AND p.deleted_at IS NULL) END AS unread,
-       (SELECT json_build_object('text', p.text, 'author', u.display_name, 'at', p.created_at, 'photos', (SELECT count(*)::int FROM post_photos WHERE post_id = p.id))
-        FROM posts p JOIN users u ON u.id = p.author_id WHERE p.space_id = s.id AND p.deleted_at IS NULL ORDER BY p.seq DESC LIMIT 1) AS last,
-       (SELECT json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'verified', u.verified) FROM users u WHERE u.id = s.contact_id AND u.status = 'active') AS contact
+       CASE WHEN m.user_id IS NOT NULL OR $3 THEN (SELECT json_build_object('text', p.text, 'author', u.display_name, 'at', p.created_at, 'photos', (SELECT count(*)::int FROM post_photos WHERE post_id = p.id))
+        FROM posts p JOIN users u ON u.id = p.author_id WHERE p.space_id = s.id AND p.deleted_at IS NULL ORDER BY p.seq DESC LIMIT 1) END AS last,
+       (SELECT json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name, 'verified', u.verified) FROM users u WHERE u.id = s.contact_id AND u.status = 'active' AND (u.role <> 'member' OR u.verified)) AS contact
      FROM spaces s LEFT JOIN space_members m ON m.space_id = s.id AND m.user_id = $1
-     WHERE s.archived_at IS NULL AND ($2::uuid IS NULL OR s.id = $2) AND NOT EXISTS (SELECT 1 FROM space_bans WHERE space_id = s.id AND user_id = $1)
-     ORDER BY s.pinned DESC, s.position, s.created_at`, [auth.userId, only ?? null]);
+     WHERE s.archived_at IS NULL AND ($2::uuid IS NULL OR s.id = $2) AND (m.user_id IS NOT NULL OR s.listed OR $3)
+       AND NOT EXISTS (SELECT 1 FROM space_bans WHERE space_id = s.id AND user_id = $1)
+     ORDER BY s.pinned DESC, s.position, s.created_at`, [auth.userId, only ?? null, isAdmin(auth)]);
   return rows.map((s) => ({ ...s, canPost: isAdmin(auth) || (s.membersCanPost && s.joined) }));
 }
 
-/** The one gate for every group and channel action. */
-async function openSpace(q: Q, spaceId: string, auth: Auth) {
+/** The one gate for reading and writing. Only people who joined see anything inside. */
+async function openSpace(q: Q, spaceId: string, auth: Auth, allowOutside = false) {
   const { rows } = await q.query(
     `SELECT s.*, m.user_id IS NOT NULL AS joined FROM spaces s LEFT JOIN space_members m ON m.space_id = s.id AND m.user_id = $2
      WHERE s.id = $1 AND s.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM space_bans WHERE space_id = s.id AND user_id = $2)`, [spaceId, auth.userId]);
-  if (!rows[0]) throw notFound();
+  if (!rows[0] || !(rows[0].joined || isAdmin(auth) || allowOutside)) throw notFound();
   return rows[0];
 }
 async function openPost(q: Q, postId: string, auth: Auth) {
@@ -46,7 +47,7 @@ async function openPost(q: Q, postId: string, auth: Auth) {
 }
 
 const postColumns = `p.id, p.space_id AS "spaceId", p.seq, p.client_id AS "clientId", p.created_at AS "createdAt", p.deleted_at IS NOT NULL AS deleted, p.text, p.pinned_at IS NOT NULL AS pinned,
-  json_build_object('id', u.id, 'displayName', u.display_name, 'verified', u.verified, 'photo', (SELECT id FROM photos WHERE user_id = u.id)) AS author,
+  json_build_object('id', u.id, 'displayName', u.display_name, 'verified', u.verified, 'admin', u.role <> 'member', 'photo', (SELECT id FROM photos WHERE user_id = u.id)) AS author,
   (SELECT json_build_object('id', r.id, 'name', ru.display_name, 'text', left(r.text, 140)) FROM posts r JOIN users ru ON ru.id = r.author_id WHERE r.id = p.reply_to AND r.deleted_at IS NULL) AS reply,
   coalesce((SELECT json_agg(json_build_object('id', f.id, 'width', f.width, 'height', f.height) ORDER BY f.position) FROM post_photos f WHERE f.post_id = p.id), '[]') AS photos,
   coalesce((SELECT json_object_agg(emoji, n) FROM (SELECT emoji, count(*)::int AS n FROM post_reactions WHERE post_id = p.id GROUP BY emoji) x), '{}') AS reactions,
@@ -65,11 +66,30 @@ export function spaceRoutes(app: FastifyInstance, db: Db, hub: Hub) {
 
   app.get('/api/spaces', async (req) => ({ spaces: await listSpaces(db, req.auth) }));
 
+  const joinSpace = async (auth: Auth, s: { id: string; last_seq: number }) => {
+    // The newest posts count as unread, so a new member sees there is something to read.
+    await db.query('INSERT INTO space_members (space_id, user_id, read_seq) VALUES ($1,$2, greatest(0, $3::bigint - 3)) ON CONFLICT DO NOTHING', [s.id, auth.userId, s.last_seq]);
+    return { space: (await listSpaces(db, auth, s.id))[0] };
+  };
   app.post('/api/spaces/:id/join', { schema: { params } }, async (req) => {
-    const s = await openSpace(db, id(req), req.auth);
-    await db.query('INSERT INTO space_members (space_id, user_id, read_seq) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [s.id, req.auth.userId, s.last_seq]);
-    return { space: (await listSpaces(db, req.auth, s.id))[0] };
+    const s = await openSpace(db, id(req), req.auth, true);
+    if (!s.listed && !isAdmin(req.auth) && !s.joined) throw notFound();
+    return joinSpace(req.auth, s);
   });
+  // QR codes. A wrong code and a removed person get the same answer.
+  const byCode = async (req: { params: unknown; auth: Auth }) => {
+    throttle('invite:' + req.auth.userId, 15, .2);
+    const found = (await db.query('SELECT id FROM spaces WHERE invite_code = $1 AND archived_at IS NULL', [(req.params as { code: string }).code])).rows[0];
+    if (!found) throw new AppError(404, 'bad_code', 'This code does not work anymore. Ask for a new one.');
+    return openSpace(db, found.id, req.auth, true).catch(() => { throw new AppError(404, 'bad_code', 'This code does not work anymore. Ask for a new one.'); });
+  };
+  const code = { params: { type: 'object', properties: { code: { type: 'string', pattern: '^[0-9a-f]{32}$' } } } };
+  app.get('/api/invites/:code', { schema: code }, async (req) => {
+    const s = await byCode(req);
+    const members = (await db.query('SELECT count(*)::int AS n FROM space_members WHERE space_id = $1', [s.id])).rows[0].n;
+    return { space: { id: s.id, kind: s.kind, name: s.name, description: s.description, photo: s.photo_id, members, joined: s.joined } };
+  });
+  app.post('/api/invites/:code', { schema: code }, async (req) => joinSpace(req.auth, await byCode(req)));
   app.post('/api/spaces/:id/leave', { schema: { params } }, async (req) => {
     const s = await openSpace(db, id(req), req.auth);
     if (s.everyone_joins) throw new AppError(400, 'stays', 'Everyone stays in this one. You can mute it.');
@@ -110,8 +130,8 @@ export function spaceRoutes(app: FastifyInstance, db: Db, hub: Hub) {
   app.get('/api/post-photos/:id', { schema: { params } }, async (req, reply) => {
     const { rows } = await db.query(
       `SELECT f.data FROM post_photos f LEFT JOIN posts p ON p.id = f.post_id
-       WHERE f.id = $1 AND (f.owner_id = $2 OR EXISTS (SELECT 1 FROM spaces s WHERE (s.id = p.space_id OR s.photo_id = f.id) AND s.archived_at IS NULL
-         AND NOT EXISTS (SELECT 1 FROM space_bans WHERE space_id = s.id AND user_id = $2)))`, [id(req), req.auth.userId]);
+       WHERE f.id = $1 AND (f.owner_id = $2 OR EXISTS (SELECT 1 FROM spaces s WHERE (s.photo_id = f.id OR (s.id = p.space_id AND ($3 OR EXISTS (SELECT 1 FROM space_members WHERE space_id = s.id AND user_id = $2)))) AND s.archived_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM space_bans WHERE space_id = s.id AND user_id = $2)))`, [id(req), req.auth.userId, isAdmin(req.auth)]);
     if (!rows[0]) throw notFound();
     return reply.header('cache-control', 'private, max-age=2592000, immutable').type('image/jpeg').send(rows[0].data);
   });

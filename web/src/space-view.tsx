@@ -9,7 +9,7 @@ import { loadPhoto, photoUrl } from './images.ts';
 import { hold, openMenu, type Item } from './menu.tsx';
 import { dmAdmin, hidePosts, isAdmin, join, loadOlder, muteSpace, publish, reactTo, setBottom, spaces, vote, type Post, type Space } from './spaces.ts';
 import { Linked, Reactions, Timeline } from './timeline.tsx';
-import { Avatar, Dialog, Icon, IconButton, Verified, Viewer } from './ui.tsx';
+import { Avatar, Dialog, Icon, IconButton, Badge, Viewer } from './ui.tsx';
 
 const attempt = async (work: () => Promise<unknown>) => { try { await work(); } catch (e) { notify(explain(e)); } };
 
@@ -85,7 +85,7 @@ function PostBubble(p: { post: Post; first: boolean; last: boolean; menu: (x: nu
   );
   return (
     <div class="message post" classList={{ mine: mine(), first: p.first, last: p.last, fresh: isNew, picked: p.picked === true, choosing: p.picked !== null }} onClick={() => p.picked !== null && p.onPick()} {...hold(p.menu)}>
-      <Show when={p.first && !mine()}><span class="by"><Avatar id={p.post.author.id} name={p.post.author.displayName} photo={p.post.author.photo} /><b>{p.post.author.displayName}</b><Show when={p.post.author.verified}><Verified /></Show></span></Show>
+      <Show when={p.first && !mine()}><span class="by"><Avatar id={p.post.author.id} name={p.post.author.displayName} photo={p.post.author.photo} /><b>{p.post.author.displayName}</b><Badge verified={p.post.author.verified} admin={p.post.author.admin} /></span></Show>
       <div class="bubble" classList={{ wide: p.post.photos.length > 0 || !!p.post.vote }}>
         <Show when={p.post.reply}>{(r) => <span class="quote"><b>{r().name}</b><span>{r().text || 'Photo'}</span></span>}</Show>
         <Photos post={p.post} onOpen={p.onPhoto} />

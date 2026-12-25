@@ -1,11 +1,14 @@
 import { createResource, createSignal, For, Show } from 'solid-js';
 import { api } from './api.ts';
+import { backup, clearChat } from './backup.ts';
 import { explain, notify, send, setLists, star, state, time } from './engine.ts';
 import { longTime } from './format.ts';
 import { asImage, fromBase64, photoUrl, shrink, toBase64 } from './images.ts';
-import { fetchPost, publish, spaces, type Post } from './spaces.ts';
+import { memberLink, QrCode } from './qr.tsx';
+import { fetchPost, publish, refreshSpaces, spaces, type Post } from './spaces.ts';
+import type { Chat } from './store.ts';
 import { Linked } from './timeline.tsx';
-import { Avatar, Dialog, Field, Form, Icon, IconButton, Verified, Viewer } from './ui.tsx';
+import { Avatar, Dialog, Field, Form, Icon, IconButton, Badge, Viewer } from './ui.tsx';
 
 export const chatsByTime = () => Object.values(state.chats).sort((a, b) => time(b) - time(a));
 
@@ -25,7 +28,7 @@ export function Forward(p: { text: string; photos: () => Promise<Blob[]>; onClos
     <Dialog title="Forward to" onClose={p.onClose}>
       <Show when={busy()}><p class="dim" role="status">Sending</p></Show>
       <For each={spaces.list.filter((s) => s.canPost)}>{(s) => <button type="button" class="row" disabled={busy()} onClick={() => go((photos) => publish(s.id, p.text, photos, null))}><SpaceIcon space={s} /><span class="row-main"><b>{s.name}</b></span></button>}</For>
-      <For each={chatsByTime()} fallback={<p class="dim">You have no chats yet.</p>}>{(c) => <button type="button" class="row" disabled={busy()} onClick={() => toChat(c.id)}><Avatar id={c.peer.id} name={c.peer.displayName} photo={c.peer.photo} /><span class="row-main"><span class="row-line"><b>{c.peer.displayName}</b><Show when={c.peer.verified}><Verified /></Show></span></span></button>}</For>
+      <For each={chatsByTime()} fallback={<p class="dim">You have no chats yet.</p>}>{(c) => <button type="button" class="row" disabled={busy()} onClick={() => toChat(c.id)}><Avatar id={c.peer.id} name={c.peer.displayName} photo={c.peer.photo} /><span class="row-main"><span class="row-line"><b>{c.peer.displayName}</b><Badge verified={c.peer.verified} admin={c.peer.admin} /></span></span></button>}</For>
     </Dialog>
   );
 }
@@ -60,6 +63,43 @@ export function Lists(p: { chatId: string | null; onClose: () => void }) {
     </Dialog>
   );
 }
+
+export function ClearChat(p: { chat: Chat; onClose: () => void }) {
+  return (
+    <Dialog title="Clear chat" onClose={p.onClose}>
+      <p>All messages with {p.chat.peer.displayName} disappear from this device. {p.chat.peer.displayName} still has them.</p>
+      <p class="dim">{backup.vault ? `A locked copy stays for ${backup.keepDays} days. To get it back, open Settings, Recover chats.` : 'They cannot be recovered.'}</p>
+      <Form action="Clear chat" danger onSubmit={async () => { await clearChat(p.chat.id); p.onClose(); }} />
+    </Dialog>
+  );
+}
+
+/** Opens after scanning a group's QR code. */
+export function Join(p: { code: string }) {
+  const [found] = createResource(() => p.code, (code) => api('GET', '/api/invites/' + code).then((r) => r.space as { id: string; kind: string; name: string; description: string; photo: string | null; members: number; joined: boolean }));
+  const leave = () => location.replace('#/groups');
+  const open = (id: string) => location.replace('#/space/' + id);
+  return (
+    <Dialog title="Join" onClose={leave}>
+      <Show when={!found.error} fallback={<><p>{explain(found.error)}</p><button type="button" class="secondary" onClick={leave}>Close</button></>}>
+        <Show when={found()} fallback={<p class="dim">Loading</p>}>{(s) => (
+          <><div class="profile"><SpaceIcon space={s()} /><h3>{s().name}</h3><p class="dim">{s().kind === 'channel' ? 'Channel' : 'Group'}, {s().members} {s().members === 1 ? 'member' : 'members'}</p><Show when={s().description}><p>{s().description}</p></Show></div>
+            <Form action={s().joined ? 'Open' : 'Join'} onSubmit={async () => { if (!s().joined) { await api('POST', '/api/invites/' + p.code); await refreshSpaces(); } open(s().id); }} /></>
+        )}</Show>
+      </Show>
+    </Dialog>
+  );
+}
+
+/** A person's own code. Admins scan it to find them at once. */
+export const MyCode = (p: { onClose: () => void }) => (
+  <Dialog title="My QR code" onClose={p.onClose}>
+    <div class="profile"><Avatar id={state.me!.id} name={state.me!.displayName} photo={state.me!.photo} /><h3>{state.me!.displayName}</h3></div>
+    <QrCode text={memberLink(state.me!.memberId)} label="Your personal QR code" />
+    <p class="member-id">ID {state.me!.memberId.replace(/(.{4})/, '$1 ')}</p>
+    <p class="dim">Show this to an admin so they can find you. Other members cannot open it.</p>
+  </Dialog>
+);
 
 export function Starred(p: { onClose: () => void }) {
   const all = () => Object.values(state.stars).sort((a, b) => b.at - a.at);

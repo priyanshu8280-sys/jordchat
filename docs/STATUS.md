@@ -18,7 +18,6 @@ DONE = built and tested. PARTIAL = built but incomplete or not fully tested. NOT
 | Profile photo with crop, change and remove | DONE | Seen by any signed-in person who has not been blocked |
 | Light and dark themes, phone and PC layout | DONE | |
 | Installable app, opens offline | PARTIAL | Tested in Chrome only |
-| Old messages on a new device | NOT STARTED | Planned: encrypted key backup |
 | Speed on real phones | PARTIAL | Measured in emulation only |
 | Safari, Firefox, iPhone | PARTIAL | Built for them, not tested |
 | Screen reader use | PARTIAL | Labels and keyboard tested, no screen reader run |
@@ -27,6 +26,11 @@ DONE = built and tested. PARTIAL = built but incomplete or not fully tested. NOT
 | Groups and channels: posts, photos, unread, mute, search | DONE | Only admins make them |
 | Hold menu: react, reply, copy, forward, star, select, info, pin, vote, delete | DONE | In private chats: no pin or vote |
 | DM to admin: sends the post and an automatic message | DONE | One contact per group |
+| Group QR codes, scanner, join link | DONE | Tested with a simulated camera, not yet with a real phone |
+| Member ID and personal QR code | DONE | Opens the member for admins only |
+| Members reach only admins and trusted people | DONE | The owner can change this under Overview |
+| Clear chat, locked backup, recovery with admin approval | DONE | Text only, kept 180 days |
+| Refresh button | DONE | Also loads a new version of the app |
 | Lists, swipe to mark read or mute | DONE | Swipe is for touch screens, hold or right click works everywhere |
 | Admin panel: group rules, people, suspend, remove and let back in, overview, log | DONE | Opens with the password for 30 minutes |
 | Photos in private chats | DONE | One per message, about 120 KB each |

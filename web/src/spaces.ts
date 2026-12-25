@@ -5,9 +5,9 @@ import { api, ApiError } from './api.ts';
 import { fresh, notify, plugIn, recall, recent, remember, send, startChat, state } from './engine.ts';
 import { loadPhoto, shrink, toBase64 } from './images.ts';
 
-export type Person = { id: string; displayName: string; verified: boolean; photo?: string | null; username?: string };
+export type Person = { id: string; displayName: string; verified: boolean; admin?: boolean; photo?: string | null; username?: string };
 export type Space = {
-  id: string; kind: 'group' | 'channel'; name: string; description: string; photo: string | null; membersCanPost: boolean; everyoneJoins: boolean; pinned: boolean; position: number; dmText: string;
+  id: string; kind: 'group' | 'channel'; name: string; description: string; photo: string | null; membersCanPost: boolean; everyoneJoins: boolean; pinned: boolean; listed: boolean; invite: string | null; position: number; dmText: string;
   lastSeq: number; readSeq: number; joined: boolean; muted: boolean; members: number; unread: number; canPost: boolean; contact: (Person & { username: string }) | null;
   last: { text: string; author: string; at: string; photos: number } | null;
 };

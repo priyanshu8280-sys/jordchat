@@ -5,7 +5,7 @@ import { api, ApiError, Offline, whenSignedOut } from './api.ts';
 import type { Act, Crypto as CryptoType, Extras, Payload, Sealed } from './crypto.ts';
 import { PENDING, Store, wipe, type Chat, type Message, type Peer, type Star } from './store.ts';
 
-export type Me = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo: string | null; role: 'member' | 'admin' | 'owner'; showPresence: boolean; createdAt: string; recoveryCodesLeft: number };
+export type Me = { id: string; username: string; displayName: string; bio: string; verified: boolean; photo: string | null; role: 'member' | 'admin' | 'owner'; memberId: string; canMessageAnyone: boolean; showPresence: boolean; createdAt: string; recoveryCodesLeft: number };
 type Session = { sessionId: string; deviceId: string };
 
 export type ChatList = { id: string; name: string; chats: string[] };
@@ -127,9 +127,11 @@ export async function logOut(scope: 'this' | 'all') {
 
 /* ---------- groups and channels plug in here ---------- */
 
+const beforeErase: ((m: Message, forEveryone: boolean) => Promise<unknown>)[] = [];
 const onStart: (() => unknown)[] = [], onSync: (() => Promise<unknown>)[] = [], onLive: ((event: any) => void)[] = [];
-export function plugIn(parts: { start: () => unknown; sync: () => Promise<unknown>; live: (event: any) => void }) {
+export function plugIn(parts: { start: () => unknown; sync: () => Promise<unknown>; live: (event: any) => void; erase?: (m: Message, forEveryone: boolean) => Promise<unknown> }) {
   onStart.push(parts.start); onSync.push(parts.sync); onLive.push(parts.live);
+  if (parts.erase) beforeErase.push(parts.erase);
 }
 export const remember = (key: string, value: unknown) => (stopped ? undefined : store.saveInfo(key, JSON.parse(JSON.stringify(value))));
 export const recall = <T>(key: string) => store.info<T>(key);
@@ -304,6 +306,7 @@ async function apply(conversationId: string, by: string, act: Act) {
   let next: Message;
   if (act.type === 'delete') {
     if (by !== act.from) return; // only the writer can delete for everyone
+    for (const f of beforeErase) await f(target, true);
     next = { ...target, text: '', deleted: true, photo: undefined, post: undefined, reply: undefined, reactions: undefined, ciphertext: undefined };
   } else {
     const reactions = { ...target.reactions };
@@ -484,6 +487,7 @@ export async function retryMessage(m: Message) {
   flush();
 }
 export async function discardMessage(m: Message) {
+  if (m.seq < PENDING) for (const f of beforeErase) await f(m, false);
   await store.deleteMessage(m.key);
   set('messages', (l) => l.filter((x) => x.key !== m.key));
   const [last] = await store.page(m.conversationId, Infinity, 1);
@@ -531,6 +535,34 @@ export function clearUnread(id: string) {
   set('chats', id, { unread: 0, readSeq: c.lastSeq });
   saveChat(id);
   api('POST', `/api/conversations/${id}/receipts`, { read: c.lastSeq }).catch((e) => notify(explain(e)));
+}
+export const storedAfter = (id: string, seq: number, limit: number) => store.after(id, seq, limit);
+/** Empties a chat on this device. The backup is made first, see backup.ts. */
+export async function forget(id: string) {
+  await store.clear(id);
+  batch(() => { if (state.openId === id) set({ messages: [], hasOlder: false, newFrom: null }); set('chats', id, { preview: null, gap: false, unread: 0 }); });
+  await saveChat(id);
+}
+/** Puts recovered messages back. Anything already here stays as it is. */
+export async function restore(list: Message[]) {
+  const missing: Message[] = [];
+  for (const m of list) if (state.chats[m.conversationId] && !(await store.message(m.key))) missing.push(m);
+  await store.saveMessages(missing);
+  for (const id of new Set(missing.map((m) => m.conversationId))) {
+    const [last] = await store.page(id, Infinity, 1);
+    if (last) set('chats', id, { gap: false, preview: { text: summary(last), senderId: last.senderId, at: last.at, seq: last.seq, status: last.status } });
+    await saveChat(id);
+    if (state.openId === id) { set('openId', null); await openChat(id); }
+  }
+  return missing.length;
+}
+/** Fetches everything new now. Loads the newest app version first when there is one. */
+export async function refresh() {
+  const page = await fetch('/', { cache: 'no-store' }).then((r) => r.text(), () => { throw new Offline(); });
+  const newest = /assets\/index-[\w-]+\.js/.exec(page)?.[0];
+  if (newest && !document.querySelector(`script[src$="${newest}"]`)) return location.reload();
+  connectNow();
+  await queue(fullSync);
 }
 export const recent = (id: string) => store.page(id, Infinity, 40);
 export async function block(chatId: string, blocked: boolean) {

@@ -4,7 +4,8 @@ import { createEffect, createMemo, createSignal, For, lazy, Match, Show, Suspens
 import { render } from 'solid-js/web';
 import { ChatList, Contacts, SpaceList } from './chat-list.tsx';
 import { ChatView } from './chat-view.tsx';
-import { openChat, start, state } from './engine.ts';
+import { Join } from './dialogs.tsx';
+import { notify, openChat, start, state } from './engine.ts';
 import { MenuLayer } from './menu.tsx';
 import { SpaceView } from './space-view.tsx';
 import { isAdmin, openSpace, spaceOf, spaces, type Space } from './spaces.ts';
@@ -22,7 +23,17 @@ const tabs = [['/', 'chat', 'Chats'], ['/groups', 'groups', 'Groups'], ['/channe
 function App() {
   const chatId = createMemo(() => /^\/chat\/([0-9a-f-]{36})$/.exec(route())?.[1] ?? null);
   const spaceId = createMemo(() => /^\/space\/([0-9a-f-]{36})$/.exec(route())?.[1] ?? null);
-  const admin = () => route() === '/admin' && isAdmin();
+  const joinCode = createMemo(() => /^\/join\/([0-9a-f]{32})$/.exec(route())?.[1] ?? null);
+  const adminFind = createMemo(() => /^\/admin(?:\/(\d{8}))?$/.exec(route()));
+  const admin = () => !!adminFind() && isAdmin();
+  // Someone's personal code: admins get the person, everyone else a clear answer.
+  createEffect(() => {
+    const id = /^\/u\/(\d{8})$/.exec(route())?.[1];
+    if (!id || state.phase !== 'ready' || !state.me) return;
+    if (isAdmin()) return location.replace('#/admin/' + id);
+    notify(id === state.me.memberId ? 'This is your own code.' : 'This is a personal code. Only admins can open it.');
+    location.replace('#/');
+  });
   // An open chat or group keeps the list it was opened from.
   const tab = createMemo<number>((before) => {
     const at = tabs.findIndex(([path]) => path === (route() || '/'));
@@ -45,7 +56,7 @@ function App() {
     <>
       <Switch>
         <Match when={state.phase === 'starting'}><main class="splash"><Logo /></main></Match>
-        <Match when={state.phase === 'signed-out' || state.phase === 'codes'}><Welcome /></Match>
+        <Match when={state.phase === 'signed-out' || state.phase === 'codes'}><Welcome joining={!!joinCode()} /></Match>
         <Match when={state.phase === 'other-tab'}><main class="splash"><Logo /><h1>JordChat is open in another tab</h1><p>Only one tab can use your encryption keys at a time.</p><button type="button" class="primary" onClick={start}>Use it here</button></main></Match>
         <Match when={state.phase === 'ready'}>
           <main class="app" classList={{ 'in-chat': !!current() || admin() }}>
@@ -62,13 +73,14 @@ function App() {
               <Show when={tab() === 3}><div class="side-view"><Settings /></div></Show>
             </div>
             <Switch fallback={<section class="no-chat"><Logo /><p>Choose a chat or group to start reading.</p></section>}>
-              <Match when={admin()}><Suspense fallback={<section class="chat-pane" />}><Admin onBack={back} /></Suspense></Match>
+              <Match when={admin()}><Suspense fallback={<section class="chat-pane" />}><Admin find={adminFind()?.[1]} onBack={back} /></Suspense></Match>
               <Match when={!!state.openId && !!chat()}><ChatView chat={chat()!} onBack={back} /></Match>
               <Match when={!!spaces.openId && !!space()}><SpaceView space={space()!} onBack={back} /></Match>
             </Switch>
           </main>
         </Match>
       </Switch>
+      <Show when={state.phase === 'ready' && joinCode()} keyed>{(code) => <Join code={code} />}</Show>
       <MenuLayer />
       <div class="notice" role="status" classList={{ on: !!state.notice }}>{state.notice}</div>
     </>
