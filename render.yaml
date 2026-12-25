@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: jordchat
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    autoDeploy: false # updates go live only when you press Deploy
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Render asks for this, so it is never saved in the code
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip

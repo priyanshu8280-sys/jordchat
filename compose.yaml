@@ -1,0 +1,13 @@
+# For trying JordChat on your own computer. Not for the public internet.
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: jordchat, POSTGRES_DB: jordchat, POSTGRES_HOST_AUTH_METHOD: trust }
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck: { test: pg_isready -U jordchat, interval: 2s, retries: 30 }
+  app:
+    build: .
+    environment: { DATABASE_URL: postgres://jordchat@db/jordchat, ORIGIN: http://localhost:8080 }
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: { db: { condition: service_healthy } }
+volumes: { data: {} }

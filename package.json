@@ -1,0 +1,39 @@
+{
+  "name": "jordchat",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node --watch server/src/main.ts",
+    "build": "vite build web",
+    "start": "node server/src/main.ts",
+    "admin": "node server/src/admin-cli.ts",
+    "typecheck": "tsc -p server && tsc -p web",
+    "test": "node --test --test-concurrency=3 \"server/test/*.test.ts\"",
+    "e2e": "playwright test -c e2e --trace off"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "argon2": "^0.45.3",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@fontsource-variable/roboto": "^5.3.1",
+    "@matrix-org/matrix-sdk-crypto-wasm": "^19.3.1",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "solid-js": "^1.9.21",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-solid": "^2.11.17"
+  },
+  "overrides": {
+    "parse5": "^8.1.1"
+  }
+}

@@ -1,0 +1,169 @@
+import type { FastifyInstance } from 'fastify';
+import type { Db, Q } from './db.ts';
+import { tx } from './db.ts';
+import { AppError, notFound } from './errors.ts';
+import type { Hub } from './hub.ts';
+import { hit, throttle } from './limits.ts';
+
+const uuid = { type: 'string', format: 'uuid' };
+const params = { type: 'object', properties: { id: uuid } };
+
+/** The one gate for every chat action. Not being a member looks the same as the chat not existing. */
+export async function memberIds(q: Q, conversationId: string, userId: string): Promise<string[]> {
+  const { rows } = await q.query('SELECT user_id FROM conversation_members WHERE conversation_id = $1', [conversationId]);
+  const ids = rows.map((r) => r.user_id as string);
+  if (!ids.includes(userId)) throw notFound();
+  return ids;
+}
+
+const blockedBetween = async (q: Q, me: string, others: string[]) =>
+  Boolean((await q.query('SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = ANY($2)) OR (blocked_id = $1 AND blocker_id = ANY($2))', [me, others])).rowCount);
+
+const messageColumns = 'id, conversation_id AS "conversationId", seq, sender_id AS "senderId", client_id AS "clientId", ciphertext, created_at AS "createdAt"';
+
+export function chatRoutes(app: FastifyInstance, db: Db, hub: Hub) {
+  const list = async (userId: string, only?: string) => {
+    const { rows } = await db.query(
+      `SELECT c.id, c.last_seq AS "lastSeq", c.created_at AS "createdAt", m.pinned_at IS NOT NULL AS pinned, m.read_seq AS "readSeq",
+         m.delivered_seq AS "deliveredSeq", p.read_seq AS "peerReadSeq", p.delivered_seq AS "peerDeliveredSeq",
+         (SELECT count(*)::int FROM messages x WHERE x.conversation_id = c.id AND x.seq > m.read_seq AND x.sender_id <> $1) AS unread,
+         u.id AS "peerId", u.username, u.display_name AS "displayName", u.bio, u.verified, u.show_presence, u.last_seen_at,
+         EXISTS (SELECT 1 FROM blocks WHERE blocker_id = $1 AND blocked_id = u.id) AS blocked,
+         EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $1) AS blocked_me,
+         (SELECT row_to_json(l) FROM (SELECT ${messageColumns} FROM messages WHERE conversation_id = c.id ORDER BY seq DESC LIMIT 1) l) AS last
+       FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
+       JOIN conversation_members p ON p.conversation_id = c.id AND p.user_id <> $1 JOIN users u ON u.id = p.user_id
+       WHERE m.user_id = $1 AND ($2::uuid IS NULL OR c.id = $2) AND (c.last_seq > 0 OR c.created_by = $1)
+       ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT 500`, [userId, only ?? null]);
+    return rows.map(({ peerId, username, displayName, bio, verified, show_presence, last_seen_at, blocked, blocked_me, ...c }) => {
+      const visible = show_presence && !blocked && !blocked_me;
+      return { ...c, peer: { id: peerId, username, displayName, bio, verified, blocked, online: visible && hub.online(peerId), lastSeenAt: visible ? last_seen_at : null } };
+    });
+  };
+
+  app.get('/api/users/search', { schema: { querystring: { type: 'object', properties: { q: { type: 'string', minLength: 3, maxLength: 20 } }, required: ['q'] } } }, async (req) => {
+    throttle('search:' + req.auth.userId, 20, 1);
+    const q = (req.query as { q: string }).q.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '');
+    if (q.length < 3) return { users: [] };
+    const { rows } = await db.query(
+      `SELECT id, username, display_name AS "displayName", verified FROM users u
+       WHERE username LIKE $1 AND id <> $2 AND status = 'active' AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = $2)
+       ORDER BY username = $3 DESC, verified DESC, username LIMIT 10`, [q.replaceAll('_', '\\_') + '%', req.auth.userId, q]);
+    return { users: rows };
+  });
+
+  app.get('/api/conversations', async (req) => ({ conversations: await list(req.auth.userId) }));
+  app.get('/api/conversations/:id', { schema: { params } }, async (req) => {
+    const [conversation] = await list(req.auth.userId, (req.params as { id: string }).id);
+    if (!conversation) throw notFound();
+    return { conversation };
+  });
+
+  app.post('/api/conversations', { schema: { body: { type: 'object', properties: { userId: uuid }, required: ['userId'] } } }, async (req) => {
+    const me = req.auth.userId;
+    const other = (req.body as { userId: string }).userId;
+    if (other === me) throw new AppError(400, 'self', 'You cannot chat with yourself.');
+    const key = [me, other].sort().join(':');
+    let id = (await db.query('SELECT id FROM conversations WHERE direct_key = $1', [key])).rows[0]?.id;
+    if (!id) {
+      const target = await db.query("SELECT 1 FROM users WHERE id = $1 AND status = 'active'", [other]);
+      if (!target.rowCount || (await blockedBetween(db, me, [other]))) throw notFound();
+      await hit(db, 'new-chat:' + me, req.auth.verified ? 500 : req.auth.accountAgeDays < 7 ? 20 : 60, 86400);
+      id = await tx(db, async (q) => {
+        const made = (await q.query('INSERT INTO conversations (direct_key, created_by) VALUES ($1,$2) ON CONFLICT (direct_key) DO NOTHING RETURNING id', [key, me])).rows[0];
+        if (!made) return (await q.query('SELECT id FROM conversations WHERE direct_key = $1', [key])).rows[0].id;
+        await q.query('INSERT INTO conversation_members (conversation_id, user_id) SELECT $1, unnest($2::uuid[])', [made.id, [me, other]]);
+        return made.id;
+      });
+    }
+    // An empty chat stays hidden from the other person, so show it to whoever opens it.
+    await db.query('UPDATE conversations SET created_by = $2 WHERE id = $1 AND last_seq = 0', [id, me]);
+    return { conversation: (await list(me, id))[0] };
+  });
+
+  app.get('/api/conversations/:id/messages', { schema: { params, querystring: { type: 'object', properties: { before: { type: 'integer' }, after: { type: 'integer' }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } } } } }, async (req) => {
+    const { id } = req.params as { id: string };
+    const { before, after, limit } = req.query as { before?: number; after?: number; limit: number };
+    await memberIds(db, id, req.auth.userId);
+    const forward = after !== undefined;
+    const { rows } = await db.query(
+      `SELECT ${messageColumns} FROM messages WHERE conversation_id = $1 AND seq ${forward ? '>' : '<'} $2 ORDER BY seq ${forward ? 'ASC' : 'DESC'} LIMIT $3`,
+      [id, forward ? after : before ?? Number.MAX_SAFE_INTEGER, limit]);
+    return { messages: forward ? rows : rows.reverse() };
+  });
+
+  app.post('/api/conversations/:id/messages', {
+    bodyLimit: 100_000,
+    schema: { params, body: { type: 'object', additionalProperties: false, required: ['clientId', 'devices', 'ciphertext'], properties: {
+      clientId: uuid,
+      devices: { type: 'array', maxItems: 200, items: { type: 'string', maxLength: 40 } },
+      ciphertext: { type: 'object', additionalProperties: false, required: ['algorithm', 'ciphertext', 'session_id'], properties: {
+        algorithm: { const: 'm.megolm.v1.aes-sha2' }, ciphertext: { type: 'string', maxLength: 60_000 }, session_id: { type: 'string', maxLength: 100 },
+        sender_key: { type: 'string', maxLength: 100 }, device_id: { type: 'string', maxLength: 100 } } } } } },
+  }, async (req) => {
+    const { id } = req.params as { id: string };
+    const { userId, sessionId, deviceId } = req.auth;
+    const b = req.body as { clientId: string; devices: string[]; ciphertext: object };
+    throttle('send:' + userId, 40, 3);
+    const members = await memberIds(db, id, userId);
+    const others = members.filter((m) => m !== userId);
+    const result = await tx(db, async (q) => {
+      // Locking the chat gives every message its own number, in order.
+      await q.query('SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE', [id]);
+      const existing = (await q.query(`SELECT ${messageColumns} FROM messages WHERE conversation_id = $1 AND sender_id = $2 AND client_id = $3`, [id, userId, b.clientId])).rows[0];
+      if (existing) return { message: existing, isNew: false };
+      if (await blockedBetween(q, userId, others)) throw new AppError(403, 'cannot_send', 'You cannot send messages in this chat.');
+      const devices = (await q.query('SELECT user_id, device_id FROM device_keys WHERE user_id = ANY($1) AND device_id <> $2', [members, deviceId])).rows;
+      if (!devices.some((d) => others.includes(d.user_id))) throw new AppError(409, 'no_devices', 'They are not signed in on any device yet.');
+      // The sender must have encrypted for exactly the devices that exist now.
+      const wrong = devices.filter((d) => !b.devices.includes(d.device_id)).map((d) => d.user_id);
+      if (wrong.length || b.devices.some((d) => !devices.some((x) => x.device_id === d)))
+        throw new AppError(409, 'devices_changed', 'Devices changed.', { users: wrong.length ? wrong : members });
+      const { rows } = await q.query(
+        `WITH c AS (UPDATE conversations SET last_seq = last_seq + 1, last_message_at = now() WHERE id = $1 RETURNING last_seq)
+         INSERT INTO messages (conversation_id, seq, sender_id, client_id, ciphertext) SELECT $1, last_seq, $2, $3, $4 FROM c RETURNING ${messageColumns}`,
+        [id, userId, b.clientId, b.ciphertext]);
+      await q.query('UPDATE conversation_members SET read_seq = $3, delivered_seq = $3 WHERE conversation_id = $1 AND user_id = $2', [id, userId, rows[0].seq]);
+      return { message: rows[0], isNew: true };
+    });
+    if (result.isNew) hub.send(members, { t: 'message', message: result.message }, sessionId);
+    return { message: result.message };
+  });
+
+  app.post('/api/conversations/:id/receipts', { schema: { params, body: { type: 'object', additionalProperties: false, properties: { delivered: { type: 'integer', minimum: 0 }, read: { type: 'integer', minimum: 0 } } } } }, async (req) => {
+    const { id } = req.params as { id: string };
+    const { delivered = 0, read = 0 } = req.body as { delivered?: number; read?: number };
+    throttle('receipt:' + req.auth.userId, 100, 10);
+    const members = await memberIds(db, id, req.auth.userId);
+    // Receipts only move forward and never past the newest message.
+    const { rows } = await db.query(
+      `UPDATE conversation_members m SET read_seq = greatest(m.read_seq, least($4, c.last_seq)), delivered_seq = greatest(m.delivered_seq, least(greatest($3, $4), c.last_seq))
+       FROM conversations c WHERE c.id = $1 AND m.conversation_id = $1 AND m.user_id = $2
+         AND (m.read_seq < least($4, c.last_seq) OR m.delivered_seq < least(greatest($3, $4), c.last_seq))
+       RETURNING m.read_seq AS read, m.delivered_seq AS delivered`, [id, req.auth.userId, delivered, read]);
+    if (rows[0]) hub.send(members, { t: 'receipt', conversationId: id, userId: req.auth.userId, ...rows[0] }, req.auth.sessionId);
+    return {};
+  });
+
+  app.put('/api/conversations/:id/pin', { schema: { params, body: { type: 'object', properties: { pinned: { type: 'boolean' } }, required: ['pinned'] } } }, async (req) => {
+    const { id } = req.params as { id: string };
+    await memberIds(db, id, req.auth.userId);
+    await db.query('UPDATE conversation_members SET pinned_at = CASE WHEN $3 THEN now() END WHERE conversation_id = $1 AND user_id = $2', [id, req.auth.userId, (req.body as { pinned: boolean }).pinned]);
+    hub.send([req.auth.userId], { t: 'chats' }, req.auth.sessionId);
+    return {};
+  });
+
+  app.put('/api/blocks/:id', { schema: { params } }, async (req) => {
+    const { id } = req.params as { id: string };
+    if (id === req.auth.userId) throw notFound();
+    const done = await db.query('INSERT INTO blocks (blocker_id, blocked_id) SELECT $1, id FROM users WHERE id = $2 ON CONFLICT DO NOTHING', [req.auth.userId, id]);
+    if (done.rowCount) hub.send([req.auth.userId, id], { t: 'chats' });
+    return {};
+  });
+  app.delete('/api/blocks/:id', { schema: { params } }, async (req) => {
+    const { id } = req.params as { id: string };
+    await db.query('DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2', [req.auth.userId, id]);
+    hub.send([req.auth.userId, id], { t: 'chats' });
+    return {};
+  });
+}
